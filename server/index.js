@@ -12,7 +12,7 @@ import { systemRouter } from './routes/system.js';
 import { syncRouter } from './routes/sync.js';
 import { extractRouter } from './routes/extract.js';
 import { overviewRouter } from './routes/overview.js';
-import { storageRouter } from './routes/storage.js';
+import { storageRouter, resumeStorageSwitch } from './routes/storage.js';
 import { resumeExtractJobs } from './extract.js';
 import { detectHw, cleanupHlsDir } from './transcode.js';
 import { iconPng, manifest } from './branding.js';
@@ -22,6 +22,8 @@ import { purgeQuarantine } from './quarantine.js';
 import { eventsHandler } from './events.js';
 import { dualServer, certFingerprint } from './tls.js';
 import { securityRouter, requireHttpsMiddleware } from './security.js';
+import { shareRouter, publicShareRouter, sharePage, startShareSweeper } from './routes/share.js';
+import { changesHandler, notifyChanges, purgeRemovedLog } from './livesync.js';
 
 const app = express();
 app.locals.INTERNAL_TOKEN = INTERNAL_TOKEN;
@@ -88,14 +90,22 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api', express.json({ limit: '4mb' }));
 app.use('/api/auth', authRouter);
+// share links: the public side needs no sign-in (it only ever hands out encrypted bytes), and is rate limited
+app.use('/api/s', publicShareRouter);
+app.use('/api', notifyChanges);
 app.get('/api/events', requireUnlocked, eventsHandler);
 // optional download module: present only in private full builds (server/arr); the public server runs without it
 const arr = await import('./arr/routes.js').catch((e) => { if (e.code !== 'ERR_MODULE_NOT_FOUND') console.error('downloads module:', e); return null; });
 if (arr) app.use('/api/arr', requireUnlocked, arr.arrRouter);
+app.get('/api/sync/changes', requireUnlocked, changesHandler);
 app.use('/api/sync', requireUnlocked, syncRouter);
+app.use('/api/shares', requireUnlocked, shareRouter);
 app.use('/api/security', requireUnlocked, securityRouter);
 app.use('/api', requireUnlocked, extractRouter, mediaRouter, collectionsRouter, systemRouter, overviewRouter, storageRouter);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+
+// ---------- share link viewer (public) ----------
+app.get('/s/:id', ...sharePage);
 
 // ---------- static app ----------
 app.use(express.static(PUBLIC_DIR, { index: false, maxAge: 0, setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') }));
@@ -130,13 +140,16 @@ server.listen(PORT, async () => {
   await cleanupHlsDir().catch(() => {});
   await rmrf(DIRS.work); fs.mkdirSync(DIRS.work, { recursive: true });
   resumeExtractJobs();
+  try { resumeStorageSwitch(); } catch (e) { console.error('storage resume:', e.message); }
   // left over from when the server had its own web browser (profile, cookies, VPN configs)
   for (const old of ['browser', 'vpn', path.join('tmp', 'browser-downloads')]) await rmrf(path.join(CONFIG_DIR, old)).catch(() => {});
   const hw = await detectHw();
   console.log(`  video:  ${hw.vaapi ? 'Intel VAAPI/QuickSync hardware transcoding available' : hw.device ? `GPU device present but VAAPI test failed (${hw.error || 'unknown'})` : 'no /dev/dri — CPU transcoding'}`);
   purgeOldTrash().catch(() => {});
   purgeQuarantine().catch(() => {});
-  setInterval(() => { purgeOldTrash().catch(() => {}); purgeQuarantine().catch(() => {}); }, 3 * 3600_000).unref();
+  startShareSweeper();
+  try { purgeRemovedLog(); } catch { /* not yet */ }
+  setInterval(() => { purgeOldTrash().catch(() => {}); purgeQuarantine().catch(() => {}); try { purgeRemovedLog(); } catch { /* busy */ } }, 3 * 3600_000).unref();
 });
 
 async function shutdown(sig) {

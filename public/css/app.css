@@ -743,3 +743,39 @@ button.row.tap:hover { background: var(--surface2); }
 .gridscroll::-webkit-scrollbar { display: none; }
 .navbar.tall { height: auto; padding-top: calc(var(--safe-t) + 12px); padding-bottom: 12px; }
 .navbar.tall .searchfield { flex: none; }
+
+/* ---------- Settings → Storage: where your photos and videos are stored ---------- */
+.stor { margin: 0 0 24px; }
+.stor-setup { align-items: flex-start; margin-bottom: 18px; line-height: 1.45; }
+.stor-setup > svg { margin-top: 2px; }
+.stor-setup p { margin: 6px 0; }
+.stor-setup ol { margin: 6px 0 8px; padding-left: 20px; }
+.stor-setup li { margin: 3px 0; }
+.stor-setup details { margin: 6px 0; }
+.stor-setup summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.stor-setup code, .stor-host code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--fill); overflow-wrap: anywhere; }
+.stor-hint { flex-wrap: wrap; }
+.stor-now { display: flex; flex-direction: column; gap: 2px; margin: 0 var(--gutter) 12px; }
+.stor-now b { font-size: 22px; letter-spacing: -.01em; }
+.stor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 0 var(--gutter); }
+.stor-loc { padding: 14px 16px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm); min-width: 0; }
+.stor-loc.now { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), var(--shadow-sm); }
+.stor-loc.off { background: transparent; border-style: dashed; box-shadow: none; }
+.stor-loc-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.stor-loc-head > div:nth-child(2) { flex: 1; min-width: 120px; }
+.stor-ico { width: 32px; height: 32px; border-radius: 9px; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-size: 17px; flex: none; }
+.stor-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.stor-tag { font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: var(--fill); color: var(--text2); white-space: nowrap; }
+.stor-tag.accent { background: var(--accent); color: #fff; }
+.stor-desc { margin: 10px 0 4px; color: var(--text2); line-height: 1.4; }
+.stor-host { margin: 0 0 6px; color: var(--text2); line-height: 1.4; overflow-wrap: anywhere; }
+.stor-warn { color: var(--red); display: flex; gap: 6px; align-items: flex-start; line-height: 1.4; margin: 8px 0; }
+.stor-warn svg { flex: none; margin-top: 2px; }
+.stor-kv { margin: 10px 0 10px; display: grid; }
+.stor-kv > div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13.5px; }
+.stor-kv dt { color: var(--text2); } .stor-kv dd { margin: 0; font-weight: 550; font-variant-numeric: tabular-nums; text-align: right; }
+.stor-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px var(--gutter) 0; }
+.stor-actions .btn { white-space: normal; height: auto; min-height: 36px; padding-top: 6px; padding-bottom: 6px; }
+.stor-move { margin: 14px var(--gutter) 0; padding: 14px 16px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--border); display: grid; gap: 10px; }
+.stor-move-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.stor-move .btn { justify-self: start; }

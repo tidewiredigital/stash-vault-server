@@ -7,7 +7,8 @@ export function eventsHandler(req, res) {
   const set = clients.get(req.vault) || new Set();
   clients.set(req.vault, set);
   set.add(res);
-  const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+  // every 15 s, so an app waiting on the stream notices a dead connection quickly (and proxies keep it open)
+  const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
   req.on('close', () => { clearInterval(ping); set.delete(res); });
 }
 

@@ -1,0 +1,28 @@
+:root { color-scheme: dark; --bg: #0d0f12; --card: #171a1f; --line: #262b33; --text: #eef1f5; --muted: #9aa3ae; --accent: #5aa9ff; --err: #ff6b6b; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+header { padding: 28px 16px 8px; max-width: 1100px; margin: 0 auto; }
+h1 { font-size: 24px; margin: 0 0 4px; word-break: break-word; }
+.muted { color: var(--muted); font-size: 14px; }
+main { max-width: 1100px; margin: 0 auto; padding: 8px 16px 24px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
+.err { color: var(--err); }
+form label { display: block; margin-bottom: 8px; font-weight: 600; }
+input[type=password] { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: #0f1216; color: var(--text); font-size: 16px; }
+button, #lbsave { font: inherit; background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; margin-top: 10px; cursor: pointer; text-decoration: none; }
+#grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+.tile { position: relative; aspect-ratio: 1; background: var(--card); border-radius: 8px; overflow: hidden; cursor: pointer; border: 0; padding: 0; margin: 0; }
+.tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tile .badge { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.6); color: #fff; font-size: 12px; padding: 2px 6px; border-radius: 6px; }
+.tile .ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
+#lightbox { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; z-index: 10; }
+#lightbox[hidden] { display: none; }
+.lbbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); background: rgba(20,20,20,.9); }
+.lbbar button, .lbbar #lbsave { margin: 0; padding: 6px 12px; background: #2a2f37; }
+.lbbar .spacer { flex: 1; }
+#lbname { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40vw; }
+#lbbody { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; padding: 8px; }
+#lbbody img, #lbbody video { max-width: 100%; max-height: 100%; object-fit: contain; }
+#lbbody .muted { text-align: center; }
+progress { width: 220px; }
+footer { text-align: center; padding: 16px 16px 32px; }

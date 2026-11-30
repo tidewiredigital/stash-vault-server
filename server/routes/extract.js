@@ -14,7 +14,7 @@ extractRouter.get('/capabilities', (req, res) => {
   const main = req.vault === 'main';
   const indexers = main && features.indexers(req);
   const downloads = main && features.downloads(req);
-  res.json({ server: 'stash', version: VERSION, extract: true, extractPreview: true, storage: true, indexers, downloads, ...(main && features.downloadsModule ? { downloadsModule: true } : {}) });
+  res.json({ server: 'stash', version: VERSION, extract: true, extractPreview: true, storage: true, storageSwitch: true, shares: true, liveSync: true, indexers, downloads, ...(main && features.downloadsModule ? { downloadsModule: true } : {}) });
 });
 
 const PRINTABLE = /^[\x20-\x7e]*$/;

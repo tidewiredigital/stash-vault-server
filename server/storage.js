@@ -2,8 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { DIRS, LIBRARY_DIR, LIBRARY_EXPLICIT } from './config.js';
-import { getSetting, setSetting } from './db.js';
+import { DIRS, LIBRARY_DIR, LIBRARY_EXPLICIT, MEDIA_DIR } from './config.js';
+import { db, getSetting, setSetting } from './db.js';
 import { HttpError } from './util.js';
 
 const MAGIC = Buffer.from('STASHENC1');
@@ -54,10 +54,84 @@ export function libraryStatus() {
   return { mounted, writable, ready: mounted && writable, path: LIBRARY_DIR, free };
 }
 /** where a new item goes: the Library folder when it's chosen and ready, otherwise App Data */
-export function newItemLocation() {
-  return getSetting('storage.newItems') === 'library' && libraryStatus().ready ? 'library' : 'appdata';
+/** the chosen place for new items. Never chosen yet: a new server with a Library folder stores there from the start;
+ *  one that already has media in App Data keeps adding there until you move it (Settings → Storage), so a library is
+ *  never split without asking. */
+export function newItemsChoice() {
+  const v = getSetting('storage.newItems');
+  if (v === 'library' || v === 'appdata') return v;
+  const inApp = db.prepare("SELECT COUNT(*) n FROM media WHERE IFNULL(location, 'appdata') = 'appdata'").get().n;
+  return libraryStatus().ready && !inApp ? 'library' : 'appdata';
 }
-/** moves one item's files (original + playable copies) to App Data or the Library folder; the old files go only after the copy is complete */
+export function newItemLocation() {
+  const v = newItemsChoice();
+  if (getSetting('storage.newItems') == null) setSetting('storage.newItems', v);
+  return v === 'library' && libraryStatus().ready ? 'library' : 'appdata';
+}
+/** where a folder really is: the mount it sits on inside the container (from /proc/self/mountinfo). The host path
+ *  itself can't be seen from inside a container; for an Unraid user share (fuse.shfs) the share and sub-folder can. */
+export function mountOf(p) {
+  let best = null;
+  try {
+    for (const line of fs.readFileSync('/proc/self/mountinfo', 'utf8').split('\n')) {
+      const [a, b] = line.split(' - ');
+      if (!b) continue;
+      const f = a.split(' '); const g = b.split(' ');
+      const un = (x) => x.replace(/\\([0-7]{3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)));
+      const point = un(f[4]);
+      if (p !== point && !p.startsWith(point.endsWith('/') ? point : `${point}/`)) continue;
+      if (!best || point.length > best.point.length) best = { point, root: un(f[3]), fstype: g[0], source: un(g[1] || '') };
+    }
+  } catch { return null; }   // not Linux (development)
+  if (!best) return null;
+  // the container's own layer: the folder isn't mapped to anything on the host
+  const inContainer = best.fstype === 'overlay' || best.point === '/';
+  let host = null;
+  if (!inContainer && best.root && best.root !== '/') {
+    const rel = path.posix.join(best.root, path.posix.relative(best.point, p));
+    host = best.fstype === 'fuse.shfs' ? { share: rel.replace(/^\/+/, '') } : { folder: rel, drive: best.source };
+  }
+  return { mapped: !inContainer, host };
+}
+export function diskOf(dir) {
+  try { const s = fs.statfsSync(dir); return { free: s.bavail * s.bsize, total: s.blocks * s.bsize }; } catch { return null; }
+}
+
+/** the files an item has in its current place (original + playable copies) and their total size */
+export async function itemFiles(m) {
+  const out = []; let bytes = 0;
+  for (const f of [originalPath(m), copyPath(m, 'mp4'), copyPath(m, 'jpg')]) {
+    const st = await fs.promises.stat(f).catch(() => null);
+    if (st) { out.push(f); bytes += st.size; }
+  }
+  return { files: out, bytes };
+}
+
+async function hashFile(f) {
+  const h = crypto.createHash('sha256');
+  for await (const b of fs.createReadStream(f)) h.update(b);
+  return h.digest('hex');
+}
+/** copy src to dst (via dst.moving), hashing the source as it's read, then re-read the copy and compare */
+async function copyVerified(src, dst) {
+  const tmp = `${dst}.moving`;
+  const h = crypto.createHash('sha256');
+  let size = 0;
+  const rd = fs.createReadStream(src);
+  rd.on('data', (b) => { h.update(b); size += b.length; });
+  const { pipeline } = await import('node:stream/promises');
+  try { await pipeline(rd, fs.createWriteStream(tmp)); }
+  catch (e) { await fs.promises.unlink(tmp).catch(() => {}); throw e; }   // e.g. the drive filled up: no half copy left behind
+  const want = h.digest('hex');
+  const got = await fs.promises.stat(tmp);
+  if (got.size !== size) { await fs.promises.unlink(tmp).catch(() => {}); throw new Error('copy incomplete'); }
+  if ((await hashFile(tmp)) !== want) { await fs.promises.unlink(tmp).catch(() => {}); throw new Error("the copy didn't match the original"); }
+  await fs.promises.rename(tmp, dst);
+  return size;
+}
+
+/** moves one item's files (original + playable copies) to App Data or the Library folder; each file is copied, checked
+ *  (size and SHA-256) and only then put in place; the old files go only in commit(), after the database points at the new ones */
 export async function moveMediaFiles(m, to) {
   if (to !== 'library' && to !== 'appdata') throw new HttpError(400, 'Unknown location');
   if ((m.location || 'appdata') === to) return false;
@@ -65,6 +139,7 @@ export async function moveMediaFiles(m, to) {
   const n = { ...m, location: to };
   const pairs = [[originalPath(m), originalPath(n)], [copyPath(m, 'mp4'), copyPath(n, 'mp4')], [copyPath(m, 'jpg'), copyPath(n, 'jpg')]];
   const done = [];
+  let bytes = 0;
   // the original must be there: moving an item whose file is missing would only repoint it at an empty folder
   if (!(await fs.promises.stat(pairs[0][0]).catch(() => null))) throw new HttpError(409, "This item's file is missing, so it can't be moved.", 'file_missing');
   try {
@@ -76,18 +151,42 @@ export async function moveMediaFiles(m, to) {
       const there = await fs.promises.stat(dst).catch(() => null);
       if (there && there.ino === st.ino && there.dev === st.dev) continue;
       await fs.promises.mkdir(path.dirname(dst), { recursive: true });
-      const tmp = `${dst}.moving`;
-      await fs.promises.copyFile(src, tmp);
-      const got = await fs.promises.stat(tmp);
-      if (got.size !== st.size) throw new Error('copy incomplete');
-      await fs.promises.rename(tmp, dst);
+      bytes += await copyVerified(src, dst);
       done.push([src, dst]);
     }
   } catch (e) {
     for (const [, dst] of done) await fs.promises.unlink(dst).catch(() => {});
     throw new HttpError(500, `Couldn't move the files: ${e.message}`);
   }
-  return { done, commit: async () => { for (const [src] of done) await fs.promises.unlink(src).catch(() => {}); } };
+  return { done, bytes, commit: async () => { for (const [src] of done) await fs.promises.unlink(src).catch(() => {}); } };
+}
+
+/** after a restart in the middle of a move: the database already points at the new place but the old copy may still be
+ *  there. It's removed only when the new copy exists with the same size (and isn't the very same file). */
+export async function removeLeftovers(m) {
+  const cur = m.location === 'library' ? 'library' : 'appdata';
+  const other = { ...m, location: cur === 'library' ? 'appdata' : 'library' };
+  if (cur === 'library' && !libraryStatus().ready) return 0;
+  let n = 0;
+  for (const ext of [null, 'mp4', 'jpg']) {
+    const old = ext ? copyPath(other, ext) : originalPath(other);
+    const now = ext ? copyPath(m, ext) : originalPath(m);
+    const a = await fs.promises.stat(old).catch(() => null);
+    if (!a) continue;
+    const b = await fs.promises.stat(now).catch(() => null);
+    if (!b || b.size !== a.size || (a.ino === b.ino && a.dev === b.dev)) continue;
+    await fs.promises.unlink(old).catch(() => {}); n++;
+  }
+  return n;
+}
+
+/** the App Data media folder and the Library folder: mapped or not, where on the host (when that can be known), space */
+export function locationsInfo() {
+  const lib = libraryStatus();
+  return {
+    appdata: { path: MEDIA_DIR, ready: true, mount: mountOf(MEDIA_DIR), disk: diskOf(MEDIA_DIR) },
+    library: { path: LIBRARY_DIR, ready: lib.ready, mounted: lib.mounted, writable: lib.writable, mount: lib.mounted ? mountOf(LIBRARY_DIR) : null, disk: lib.mounted ? diskOf(LIBRARY_DIR) : null },
+  };
 }
 
 // ---------- key management ----------

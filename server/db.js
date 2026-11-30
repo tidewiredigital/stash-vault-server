@@ -82,6 +82,35 @@ const MIGRATIONS = [
   CREATE INDEX extract_jobs_vault ON extract_jobs(vault, created_at);`,
   // 2.10: where each item's files live: App Data (/config/media) or the Library folder (/library)
   `ALTER TABLE media ADD COLUMN location TEXT DEFAULT 'appdata';`,
+  // 2.11: live sync (what changed since a moment, and what was removed) and private share links
+  `ALTER TABLE media ADD COLUMN updated_at INTEGER DEFAULT 0;
+   CREATE INDEX media_vault_updated ON media(vault, updated_at);
+   CREATE TABLE media_removed (media_id INTEGER NOT NULL, vault TEXT NOT NULL, ts INTEGER NOT NULL);
+   CREATE INDEX media_removed_ts ON media_removed(vault, ts);
+   CREATE TRIGGER media_touch AFTER UPDATE OF favorite, caption, filename, deleted_at ON media
+     WHEN OLD.favorite IS NOT NEW.favorite OR OLD.caption IS NOT NEW.caption OR OLD.filename IS NOT NEW.filename OR OLD.deleted_at IS NOT NEW.deleted_at
+     BEGIN UPDATE media SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.id; END;
+   CREATE TRIGGER media_gone AFTER DELETE ON media
+     BEGIN INSERT INTO media_removed (media_id, vault, ts) VALUES (OLD.id, OLD.vault, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
+   CREATE TRIGGER album_media_in AFTER INSERT ON album_media
+     BEGIN UPDATE media SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.media_id; END;
+   CREATE TRIGGER album_media_out AFTER DELETE ON album_media
+     BEGIN UPDATE media SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = OLD.media_id; END;
+   CREATE TRIGGER media_tags_in AFTER INSERT ON media_tags
+     BEGIN UPDATE media SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.media_id; END;
+   CREATE TRIGGER media_tags_out AFTER DELETE ON media_tags
+     BEGIN UPDATE media SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = OLD.media_id; END;
+   CREATE TRIGGER media_performers_in AFTER INSERT ON media_performers
+     BEGIN UPDATE media SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.media_id; END;
+   CREATE TRIGGER media_performers_out AFTER DELETE ON media_performers
+     BEGIN UPDATE media SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = OLD.media_id; END;
+   CREATE TABLE shares (
+     id TEXT PRIMARY KEY, vault TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL, max_views INTEGER, views INTEGER NOT NULL DEFAULT 0, last_open_at INTEGER,
+     revoked_at INTEGER, ended_at INTEGER, purged INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
+     items INTEGER NOT NULL DEFAULT 0, kdf TEXT
+   );
+   CREATE INDEX shares_vault ON shares(vault, created_at);`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (v INTEGER)');

@@ -111,7 +111,7 @@ export async function changeLocation(ids) {
   try {
     const st = await get('storage');
     if (!st.library.ready) {
-      return alertBox({ title: 'No Library Folder Yet', message: 'To keep photos and videos on the array instead of App Data: in Unraid, Docker → Stash → Edit → set "Library folder" (container path /library) to a share like /mnt/user/media/Stash, then Apply.' });
+      return alertBox({ title: 'No Library Folder Yet', message: 'To keep photos and videos on the array instead of App Data: in Unraid, Docker → Stash → Edit → set "Library folder" (container path /library) to a share like /mnt/user/stash/, then Apply. Then Settings → Storage shows where your library is stored.' });
     }
     let here = null;
     if (ids.length === 1) here = (await get(`media/${ids[0]}`)).location || 'appdata';

@@ -10,6 +10,8 @@ if [ "$(id -u)" = "0" ]; then
     chown -R "$PUID:$PGID" /config
   fi
   [ -d /import ] && chown "$PUID:$PGID" /import 2>/dev/null || true
+  # the Library folder: Docker creates a missing host folder owned by root, so Stash couldn't write to it (top folder only)
+  if [ -d /library ] && [ "$(stat -c %u /library)" = "0" ]; then chown "$PUID:$PGID" /library 2>/dev/null || true; fi
 fi
 
 # Intel iGPU: join the render device's group so VAAPI works as a non-root user

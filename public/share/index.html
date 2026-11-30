@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Shared with you</title>
+<link rel="stylesheet" href="/share/viewer.css">
+<script src="/share/viewer.js" defer></script>
+</head>
+<body>
+<header>
+  <h1 id="title">Shared with you</h1>
+  <p id="sub" class="muted"></p>
+</header>
+<main>
+  <section id="status" class="card" role="status" aria-live="polite">Opening…</section>
+  <form id="pw" class="card" hidden>
+    <label for="pwinput">This link has a password</label>
+    <input id="pwinput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <button type="submit">Open</button>
+    <p id="pwerr" class="err" hidden>That password doesn't open this link.</p>
+  </form>
+  <section id="gate" class="card" hidden>
+    <p id="gatetext"></p>
+    <button id="gatebtn" type="button">View now</button>
+  </section>
+  <section id="grid" aria-label="Photos and videos"></section>
+</main>
+<div id="lightbox" hidden>
+  <div class="lbbar">
+    <span id="lbname"></span>
+    <span class="spacer"></span>
+    <a id="lbsave" download>Save</a>
+    <button id="lbprev" type="button" aria-label="Previous">‹</button>
+    <button id="lbnext" type="button" aria-label="Next">›</button>
+    <button id="lbclose" type="button" aria-label="Close">✕</button>
+  </div>
+  <div id="lbbody"></div>
+</div>
+<footer class="muted">Decrypted in your browser. The server that sent this page can't see these photos and videos.</footer>
+</body>
+</html>

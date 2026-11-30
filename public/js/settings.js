@@ -6,6 +6,7 @@ import { biometricRegister, biometricsUsable } from './auth.js';
 import { refreshAuth, loadSettings, applyTheme, applyTopInset, applyUiSize } from './main.js';
 import { lockApp } from './common.js';
 import { ext, contributions } from './ext.js';
+import { StorageWhere } from './storage-where.js';
 
 export const useSettings = () => {
   const s = useStore(app, (x) => x.settings);
@@ -302,7 +303,7 @@ function Storage() {
   const [st, setSt] = useState(null); const [sys, setSys] = useState(null);
   useEffect(() => { get('stats').then(setSt); get('system').then(setSys).catch(() => {}); }, []);
   return html`
-    <${WhereStored} />
+    <${StorageWhere} />
     <${List}>
       <${Row} label="Photos" value=${st?.photos ?? '…'} />
       <${Row} label="Videos" value=${st?.videos ?? '…'} />
@@ -317,34 +318,6 @@ function Storage() {
       <${Row} label="Media Folder" value=${sys.paths.media} />
       <${Row} label="Version" value=${sys.version} />
     <//>`}`;
-}
-
-const PLACE = { appdata: 'App Data', library: 'Library Folder' };
-/** where originals and playable copies live: App Data (/config, usually the cache drive) or the Library folder (/library, on the array) */
-function WhereStored() {
-  const [d, setD] = useState(null);
-  const load = () => get('storage').then(setD).catch(() => {});
-  useEffect(() => { load(); const t = setInterval(() => { if (d?.moving) load(); }, 2000); return () => clearInterval(t); }, [!!d?.moving]);
-  if (!d) return null;
-  const ready = d.library.ready;
-  const setNew = async (v) => { try { await put('storage', { newItems: v }); load(); } catch (e) { toastErr(e); } };
-  const moveAll = async (to) => {
-    const n = to === 'library' ? d.counts.appdata.items : d.counts.library.items;
-    if (!n) return toast('Everything is already there', 'ok');
-    if (!(await confirmBox(`Move ${n} item${n === 1 ? '' : 's'} to ${PLACE[to]}?`, 'Files are copied first and the old copy is removed only after. You can keep using Stash while it runs.', 'Move'))) return;
-    try { await post('storage/move', { to }); toast('Moving… progress shows in Activity', 'ok'); load(); } catch (e) { toastErr(e); }
-  };
-  return html`
-    <${List} head="Where Your Library Is Stored" foot=${ready
-      ? `App Data is /config. The Library folder is mapped to ${d.library.path}${d.library.free != null ? ` · ${fmtSize(d.library.free)} free` : ''}. Thumbnails always stay in App Data so browsing stays fast.`
-      : 'To keep photos and videos on the array instead of App Data (cache): in Unraid, Docker → Stash → Edit → set "Library folder" (container path /library) to a share like /mnt/user/media/Stash, then Apply.'}>
-      <${Choice} label="New Items Go To" value=${d.newItems} options=${[['appdata', 'App Data'], ...(ready ? [['library', 'Library Folder']] : [])]} onChange=${setNew} />
-      <${Row} label="In App Data" value=${`${d.counts.appdata.items} · ${fmtSize(d.counts.appdata.bytes)}`} />
-      <${Row} label="In Library Folder" value=${ready || d.counts.library.items ? `${d.counts.library.items} · ${fmtSize(d.counts.library.bytes)}` : 'Not set up'} />
-      ${d.moving ? html`<${Row} label=${`Moving to ${PLACE[d.moving.to]}…`} value=${`${d.moving.done} of ${d.moving.total}`} />`
-        : html`${ready && html`<${Row} label="Move Everything to Library Folder" onClick=${() => moveAll('library')} />`}
-               ${d.counts.library.items > 0 && html`<${Row} label="Move Everything to App Data" onClick=${() => moveAll('appdata')} />`}`}
-    <//>`;
 }
 
 function Breakins() {

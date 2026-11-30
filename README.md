@@ -15,8 +15,10 @@ Stash Vault works on its own. The server is optional, and gives your library a h
 | **Free up space** | Keep older items only on the server. They stream back to the app when you open them. |
 | **Web dashboard** | Browse, search and organize your library from any computer: albums, people, tags, favorites, split view. Encrypted iPhone backups open right in the browser with your recovery key. |
 | **Send to Server** | Send a page from the app; the server lists the photos and videos it found and saves the ones you pick. New items are encrypted automatically. |
-| **Library folder** | Keep your files on the array instead of the cache drive, and move them back and forth any time. |
+| **Library folder** | Your photos and videos live on a storage drive (by default a share on the array), not the cache drive. See where they are and move them back and forth any time in Settings → Storage. |
 | **Video conversion** | Intel Quick Sync (or CPU) converts videos so everything plays on iPhone. |
+| **Private share links** | Share photos and videos with a link that ends after an hour, a day, a week or a month (or after a number of views), with an optional password. The app encrypts them before upload and the key stays in the link, so this server can't see them. |
+| **Live sync** | With the app open on your iPhone and iPad, changes on one show up on the other within seconds. |
 | **Private by design** | No accounts, no telemetry. The server only talks to your own devices and the pages you send it. |
 
 ![Your library in any browser](screenshots/web-photos.jpg)
@@ -27,8 +29,8 @@ Stash Vault works on its own. The server is optional, and gives your library a h
 
 ### Unraid
 
-Open the **Apps** tab, search for **Stash Vault**, and click **Install**. Check the paths (AppData holds your library),
-then **Apply**.
+Open the **Apps** tab, search for **Stash Vault**, and click **Install**. Check the paths, then **Apply**. **AppData** holds the database and settings;
+**Library folder** (default `/mnt/user/stash/`, a share on the array) holds your photos and videos.
 
 ### Docker
 
@@ -36,12 +38,14 @@ then **Apply**.
 docker run -d --name stash-vault \
   -p 8686:8686 \
   -v /path/to/stash-vault:/config \
+  -v /path/on/storage/stash:/library \
   --device /dev/dri \
   --restart unless-stopped \
   ghcr.io/tidewiredigital/stash-vault-server:latest
 ```
 
-Leave out `--device /dev/dri` if you have no Intel GPU.
+Leave out `--device /dev/dri` if you have no Intel GPU. `/library` is where your photos and videos are stored;
+without it they stay in `/config`. Settings → Storage on the web page shows where they are and moves them either way.
 
 ## Connect the app
 
@@ -53,10 +57,18 @@ Leave out `--device /dev/dri` if you have no Intel GPU.
 To reach the server away from home, use a private network such as Tailscale or WireGuard rather than opening a port
 on your router.
 
+Share links only open where your server can be reached. To share with people outside your network, put the server
+behind a reverse proxy with a real certificate and forward only `/s/`, `/share/` and `/api/s/` to it.
+
+## Security
+
+How the app and server protect your library, what they don't protect against, and how to report a vulnerability:
+see [SECURITY.md](SECURITY.md).
+
 ## Updating
 
 Unraid: **Docker → Check for Updates**. Docker: `docker pull ghcr.io/tidewiredigital/stash-vault-server:latest` and
-recreate the container. Your library and settings live in `/config` and are kept.
+recreate the container. Your settings live in `/config` and your photos and videos in `/library` (or `/config` if you didn't map one); both are kept.
 
 ## Support
 

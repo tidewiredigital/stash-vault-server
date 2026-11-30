@@ -4,6 +4,7 @@ node_modules
 *.tar.gz
 unraid
 README.md
+SECURITY.md
 icon.png
 screenshots
 ca_profile.xml

@@ -7,6 +7,7 @@ import { e2e, unlockE2E, lockE2E } from './e2e.js';
 import { openImport } from './upload.js';
 import { securityIssues, deviceName } from './home.js';
 import { ext, contributions } from './ext.js';
+import { StorageHint } from './storage-where.js';
 
 const n = (x) => Number(x || 0).toLocaleString();
 const plural = (x, w, ws = `${w}s`) => `${n(x)} ${x === 1 ? w : ws}`;
@@ -120,6 +121,7 @@ export function OverviewView({ active }) {
         </div>
       </div>
 
+      ${main && html`<${StorageHint} onOpen=${() => nav.openIn('settings', { v: 'settings', section: 'storage' })} />`}
       ${failed && !o && html`<div class="notice red"><${Icon} n="warn" /><span>Couldn't load the overview. It will try again in a few seconds.</span></div>`}
 
       <div class="dash-grid">
