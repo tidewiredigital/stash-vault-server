@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>Tidewire Digital makes Stash Vault, a private photo and video vault for iPhone and iPad. This repository holds the free Stash Vault Server: encrypted backups, a web dashboard for your library, and Send to Server. Support: apps.tidewiredigital.com/stash-vault/support</Profile>
+  <Icon>https://raw.githubusercontent.com/tidewiredigital/stash-vault-server/main/icon.png</Icon>
+  <WebPage>https://github.com/tidewiredigital/stash-vault-server</WebPage>
+  <Forum>https://apps.tidewiredigital.com/stash-vault/support/</Forum>
+</CommunityApplications>
