@@ -8,6 +8,8 @@ import { getSetting } from './db.js';
 const bg = (a, b) => `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="512" height="512" fill="url(#g)"/>`;
 
 export const ICONS = {
+  stash: { label: 'Stash', svg: () => `<rect width="512" height="512" fill="#14161B"/><path d="M178 188 V170 a78 78 0 0 1 156 0 V188" fill="none" stroke="#FFFFFF" stroke-width="42"/><rect x="100" y="206" width="312" height="226" rx="58" fill="#FFFFFF"/>
+    <g fill="#FF5A36" stroke="#FF5A36" stroke-width="10" stroke-linejoin="round"><circle cx="256" cy="286" r="31"/><path d="M204 390 L256 298 L308 390 Z"/><path d="M290 390 L336 328 L376 390 Z"/></g>` },
   flower: { label: 'Gallery', svg: () => `<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef3fb"/></linearGradient>
       <linearGradient id="h1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ac8fa"/><stop offset="1" stop-color="#3478f6"/></linearGradient>
       <linearGradient id="h2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7be495"/><stop offset="1" stop-color="#2fb86e"/></linearGradient>

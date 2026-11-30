@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/stash-lockup-dark.svg">
+    <img src="brand/stash-lockup-light.svg" alt="Stash Vault" width="420">
+  </picture>
+</p>
+
 # Stash Vault Server
 
 The free, self-hosted home server for **[Stash Vault](https://apps.tidewiredigital.com/stash-vault/)**, the private

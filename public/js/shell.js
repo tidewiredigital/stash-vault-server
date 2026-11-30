@@ -125,7 +125,7 @@ function Sidebar({ vault }) {
     <${Icon} n=${t.icon} /><span>${t.label}</span></button>`;
   return html`<nav class="sidebar" aria-label="Main">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true"><${Icon} n="lock" /></span>
+      <img class="brand-mark" src="/img/stash-icon.svg" alt="" aria-hidden="true" />
       <span class="brand-text"><b>Stash</b><small>Server${auth?.version ? ` · ${auth.version}` : ''}</small></span>
     </div>
     ${item(T.overview)}

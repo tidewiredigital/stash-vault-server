@@ -139,7 +139,7 @@ export function SetupScreen() {
   const [data, setData] = useState({ username: '', password: '', password2: '', pinLength: 6, pin: '', decoyPin: '', appName: 'Photos', appIcon: 'flower' });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const icons = ['flower', 'calculator', 'notes', 'weather', 'files', 'clock', 'compass', 'settings'];
+  const icons = ['flower', 'stash', 'calculator', 'notes', 'weather', 'files', 'clock', 'compass', 'settings'];
   const set = (k, v) => setData((d) => ({ ...d, [k]: v }));
 
   const finish = async (d) => {
