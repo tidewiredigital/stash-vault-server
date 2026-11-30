@@ -184,9 +184,22 @@ function pairLive(id) {
 
 // ---------- archives ----------
 export async function extractArchive(file, outDir) {
+  await checkArchiveEntries(file);
   await fs.promises.mkdir(outDir, { recursive: true });
   await run('unar', ['-q', '-f', '-D', '-o', outDir, file], { timeout: 30 * 60_000 });
   return walk(outDir);
+}
+
+/** archives come from the web and download clients: one with links in it (a link to /config, then a file "through" it)
+ *  or paths that climb out of the folder is refused before anything is extracted */
+async function checkArchiveEntries(file) {
+  let list;
+  try { list = JSON.parse((await run('lsar', ['-j', file], { timeout: 5 * 60_000 })).stdout.toString()); } catch { return; }   // unreadable listing: unar decides
+  for (const e of list?.lsarContents || []) {
+    const name = String(e.XADFileName || '');
+    if (e.XADIsLink || e.XADIsHardLink || e.XADLinkDestination !== undefined) throw new Error(`archive contains a link (${name.slice(0, 80)})`);
+    if (name.startsWith('/') || name.split(/[\\/]/).includes('..')) throw new Error(`archive path leaves its folder (${name.slice(0, 80)})`);
+  }
 }
 
 /**

@@ -21,6 +21,24 @@ export const originalPath = (m) => path.join(dirsFor(m).originals, sub(m.uid), `
 export const thumbPath = (m) => path.join(DIRS.thumbs, sub(m.uid), `${m.uid}.${m.encrypted ? 'enc' : 'jpg'}`);
 export const copyPath = (m, ext) => path.join(dirsFor(m).playable, sub(m.uid), `${m.uid}.${ext}${m.encrypted ? '.enc' : ''}`);
 
+// ---------- one job at a time per item ----------
+// Moving, encrypting, resealing, converting and deleting an item all rewrite its files. Each runs inside withItem(id),
+// re-reads the item there, and so never works from a stale copy (a move and an encryption job at the same time used to
+// leave items pointing at files that weren't there).
+const itemLocks = new Map();
+export async function withItem(id, fn) {
+  const prev = itemLocks.get(id) || Promise.resolve();
+  let release;
+  const mine = new Promise((r) => { release = r; });
+  const tail = prev.then(() => mine);
+  itemLocks.set(id, tail);
+  await prev;
+  try { return await fn(); } finally {
+    release();
+    if (itemLocks.get(id) === tail) itemLocks.delete(id);
+  }
+}
+
 // ---------- Library folder ----------
 /** a real folder mapped into the container at /library (not just the empty directory inside the image) */
 export function libraryStatus() {
@@ -47,10 +65,16 @@ export async function moveMediaFiles(m, to) {
   const n = { ...m, location: to };
   const pairs = [[originalPath(m), originalPath(n)], [copyPath(m, 'mp4'), copyPath(n, 'mp4')], [copyPath(m, 'jpg'), copyPath(n, 'jpg')]];
   const done = [];
+  // the original must be there: moving an item whose file is missing would only repoint it at an empty folder
+  if (!(await fs.promises.stat(pairs[0][0]).catch(() => null))) throw new HttpError(409, "This item's file is missing, so it can't be moved.", 'file_missing');
   try {
     for (const [src, dst] of pairs) {
       const st = await fs.promises.stat(src).catch(() => null);
       if (!st) continue;
+      // the Library folder mapped onto App Data itself: source and destination are the same file, nothing to move
+      // (copying over it and then deleting the "old" one would delete the only copy)
+      const there = await fs.promises.stat(dst).catch(() => null);
+      if (there && there.ino === st.ino && there.dev === st.dev) continue;
       await fs.promises.mkdir(path.dirname(dst), { recursive: true });
       const tmp = `${dst}.moving`;
       await fs.promises.copyFile(src, tmp);
@@ -181,15 +205,20 @@ export async function* decryptRange(file, start = 0, end = Infinity) {
 }
 
 export async function decryptToFile(src, dst) {
-  const out = fs.createWriteStream(dst);
+  // written next to the destination first and renamed when complete: a failure never leaves half a file under the real name
+  const tmp = dst + '.part';
+  const out = fs.createWriteStream(tmp);
   let failed = null;
   out.on('error', (e) => { failed = e; }); // e.g. a full disk: fail this file instead of crashing the server
-  for await (const b of decryptRange(src)) {
-    if (failed) break;
-    if (!out.write(b)) await drained(out);
-  }
-  if (failed) { out.destroy(); throw failed; }
+  try {
+    for await (const b of decryptRange(src)) {
+      if (failed) break;
+      if (!out.write(b)) await drained(out);
+    }
+  } catch (e) { failed = failed || e; }
+  if (failed) { out.destroy(); await fs.promises.unlink(tmp).catch(() => {}); throw failed; }
   await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+  await fs.promises.rename(tmp, dst);
 }
 
 /** wait for 'drain', but also give up when the stream closes or fails (a client that went away never drains) */

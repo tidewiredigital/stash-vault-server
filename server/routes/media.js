@@ -5,7 +5,7 @@ import { ZipArchive } from 'archiver';
 import { db, getSetting, now } from '../db.js';
 import { ah, bad, notFound, safeName, rmrf, HttpError } from '../util.js';
 import sharp from 'sharp';
-import { originalPath, thumbPath, copyPath, sendFile, decryptRange, sub, keyLoaded } from '../storage.js';
+import { originalPath, thumbPath, copyPath, sendFile, decryptRange, sub, keyLoaded, withItem } from '../storage.js';
 import { mimeFor, safariCanShow } from '../mediatools.js';
 import { hlsPlaylist, getSegment, stopHls, queueConvert, convertPending, SEG } from '../transcode.js';
 import { resolveDest, linkMedia } from '../importer.js';
@@ -187,7 +187,7 @@ mediaRouter.get('/media/:id/hls/:sid/seg/:n.ts', ah(async (req, res) => {
   fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
 }));
 
-mediaRouter.delete('/media/:id/hls/:sid', (req, res) => { stopHls(Number(req.params.id), req.params.sid); res.json({ ok: true }); });
+mediaRouter.delete('/media/:id/hls/:sid', (req, res) => { const m = getMedia(req, req.params.id); stopHls(m.id, req.params.sid); res.json({ ok: true }); });
 
 // ---------- edits ----------
 mediaRouter.patch('/media/:id', (req, res) => {
@@ -216,8 +216,10 @@ export const withLive = (ids) => {
 };
 
 export async function deleteMediaFiles(m) {
-  const files = [originalPath(m), thumbPath(m), copyPath(m, 'mp4'), copyPath(m, 'jpg')];
-  for (const f of files) await fs.promises.unlink(f).catch(() => {});
+  // both places an item's files can be (a move that finished just before this would have put them in the other one)
+  const other = { ...m, location: m.location === 'library' ? 'appdata' : 'library' };
+  const files = [originalPath(m), thumbPath(m), copyPath(m, 'mp4'), copyPath(m, 'jpg'), originalPath(other), copyPath(other, 'mp4'), copyPath(other, 'jpg')];
+  for (const f of new Set(files)) await fs.promises.unlink(f).catch(() => {});
 }
 
 export async function purgeMedia(ids) {
@@ -233,7 +235,8 @@ export async function purgeMedia(ids) {
       gone.push(m);
     }
   })();
-  for (const m of gone) await deleteMediaFiles(m);
+  // after any move/encryption/convert of the item finishes (they re-read the item and see it's gone)
+  for (const m of gone) await withItem(m.id, () => deleteMediaFiles(m));
 }
 
 mediaRouter.post('/media/bulk', ah(async (req, res) => {

@@ -46,6 +46,8 @@ export async function dangerReason(file, name = path.basename(file)) {
   if (hex.startsWith('7f454c46')) return 'Linux program disguised as another file type';
   if (/^(feedface|feedfacf|cefaedfe|cffaedfe|cafebabe)/.test(hex)) return 'macOS program disguised as another file type';
   if (head.toString('latin1', 0, 2) === '#!') return 'Script disguised as another file type';
+  // a playlist posing as a video: ffmpeg would follow the files it lists (including ones on the server itself)
+  if (head.toString('latin1', 0, 7) === '#EXTM3U') return 'Playlist disguised as a video';
   return null;
 }
 

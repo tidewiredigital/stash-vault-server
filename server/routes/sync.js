@@ -11,7 +11,7 @@ import { ah, bad, randomId } from '../util.js';
 import { DIRS } from '../config.js';
 import { importMany } from '../importer.js';
 import { purgeMedia, withLive } from './media.js';
-import { originalPath, thumbPath, copyPath, newItemLocation } from '../storage.js';
+import { originalPath, thumbPath, copyPath, newItemLocation, withItem } from '../storage.js';
 import { emit } from '../events.js';
 import { verifySecret } from '../auth.js';
 
@@ -129,13 +129,21 @@ syncRouter.put('/reseal/:id', ah(async (req, res) => {
   const meta = readMeta(req);
   const { dir, file } = await receiveSealed(req);
   try {
-    const old = [originalPath(m), thumbPath(m), copyPath(m, 'mp4'), copyPath(m, 'jpg')];
-    const n = { ...m, encrypted: 2 };
-    await place(file, originalPath(n));
-    for (const f of old) if (f !== originalPath(n)) await fs.promises.unlink(f).catch(() => {});
-    const sha = /^[a-f0-9]{64}$/.test(String(meta.sha || '')) ? meta.sha : null;
-    db.prepare('UPDATE media SET encrypted = 2, has_copy = 0, display_ext = NULL, playable = 1, phash = NULL, meta = ?, sha256 = COALESCE(?, sha256), thumb_v = COALESCE(thumb_v, 1) + 1 WHERE id = ?')
-      .run('{}', sha, m.id);
+    // inside the item's lock, re-read: a move or encryption job that ran meanwhile changed where its files are
+    const found = await withItem(m.id, async () => {
+      const cur = db.prepare('SELECT * FROM media WHERE id = ?').get(m.id);
+      if (!cur) return false;
+      const n = { ...cur, encrypted: 2 };
+      // an item that's already end-to-end keeps its sealed thumbnail (the same path) until the phone sends the new one
+      const old = [originalPath(cur), cur.encrypted === 2 ? null : thumbPath(cur), copyPath(cur, 'mp4'), copyPath(cur, 'jpg')];
+      await place(file, originalPath(n));
+      for (const f of old) if (f && f !== originalPath(n)) await fs.promises.unlink(f).catch(() => {});
+      const sha = /^[a-f0-9]{64}$/.test(String(meta.sha || '')) ? meta.sha : null;
+      db.prepare('UPDATE media SET encrypted = 2, has_copy = 0, display_ext = NULL, playable = 1, phash = NULL, meta = ?, sha256 = COALESCE(?, sha256), thumb_v = COALESCE(thumb_v, 1) + 1 WHERE id = ?')
+        .run('{}', sha, cur.id);
+      return true;
+    });
+    if (!found) throw bad('Not found');
     emit(req.vault, 'media');
     res.json({ ok: true });
   } finally { fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {}); }

@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { FFMPEG, DIRS, PORT, INTERNAL_TOKEN, VAAPI_DEVICE } from './config.js';
 import { db, getSetting } from './db.js';
 import { run, randomId, Queue, rmrf, moveFile, sleep } from './util.js';
-import { originalPath, copyPath, encryptFile } from './storage.js';
+import { originalPath, copyPath, encryptFile, withItem } from './storage.js';
 import { startActivity } from './activity.js';
 
 export const SEG = 4;
@@ -102,10 +102,16 @@ async function convert(mediaId) {
       }
       if (!ok) throw lastErr;
     }
-    const dst = copyPath(m, 'mp4');
-    if (m.encrypted) { await encryptFile(tmp, dst); await fs.promises.unlink(tmp); }
-    else await moveFile(tmp, dst);
-    db.prepare('UPDATE media SET has_copy = 1 WHERE id = ?').run(m.id);
+    // written inside the item's lock, where the item is NOW (it may have been moved, encrypted, resealed or deleted
+    // while converting)
+    await withItem(m.id, async () => {
+      const cur = db.prepare('SELECT * FROM media WHERE id = ?').get(m.id);
+      if (!cur || cur.deleted_at || cur.encrypted === 2) { await fs.promises.unlink(tmp).catch(() => {}); return; }
+      const dst = copyPath(cur, 'mp4');
+      if (cur.encrypted) { await encryptFile(tmp, dst); await fs.promises.unlink(tmp); }
+      else await moveFile(tmp, dst);
+      db.prepare('UPDATE media SET has_copy = 1 WHERE id = ?').run(cur.id);
+    });
     act.done();
   } catch (e) {
     act.fail(e);

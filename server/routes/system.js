@@ -8,7 +8,7 @@ import { importMany, resolveDest, isMediaName, isArchiveName } from '../importer
 import { startActivity, listActivity, clearActivity } from '../activity.js';
 import { detectHw, cleanupHlsDir, queueConvert } from '../transcode.js';
 import { verifySecret } from '../auth.js';
-import { createKey, loadKeyWithPassword, encryptionConfigured, keyLoaded, encryptFile, decryptToFile, originalPath, thumbPath, copyPath } from '../storage.js';
+import { createKey, loadKeyWithPassword, encryptionConfigured, keyLoaded, encryptFile, decryptToFile, originalPath, thumbPath, copyPath, withItem } from '../storage.js';
 import { ICONS } from '../branding.js';
 import { listQuarantine, deleteQuarantined, QUARANTINE_DAYS } from '../quarantine.js';
 
@@ -33,6 +33,8 @@ systemRouter.put('/upload/:id', express.raw({ type: '*/*', limit: '20mb' }), ah(
   const u = uploads.get(req.params.id);
   if (!u || u.vault !== req.vault) throw bad('Unknown upload');
   const offset = Number(req.query.offset) || 0;
+  // pieces only within the size announced at the start (a stray offset made a huge file)
+  if (!Number.isInteger(offset) || offset < 0 || (u.size > 0 && offset + req.body.length > u.size)) throw bad('Upload piece is outside the file');
   const fh = await fs.promises.open(u.file, 'r+');
   try { await fh.write(req.body, 0, req.body.length, offset); } finally { await fh.close(); }
   res.json({ ok: true });
@@ -79,6 +81,7 @@ systemRouter.post('/import/folder/run', ah(async (req, res) => {
     groups.set(top, [...(groups.get(top) || []), f]);
   }
   let done = 0; const total = files.length; const summary = { imported: 0, duplicates: 0, failed: 0 };
+  try {
   for (const [album, list] of groups) {
     const dest = resolveDest(req.vault, { ...(req.body?.dest || {}), ...(album ? { newAlbumName: album } : {}) });
     const r = await importMany(list.map((p) => ({ path: p, name: path.basename(p) })), { vault: req.vault, dest, mode: deleteAfter ? 'move' : 'copy', source: 'import' },
@@ -88,6 +91,7 @@ systemRouter.post('/import/folder/run', ah(async (req, res) => {
     // since the continuation volumes of a multi-part archive can't be told apart per archive)
     if (deleteAfter && !r.failedArchives.length) for (const p of list) if (isArchiveName(p)) await fs.promises.unlink(p).catch(() => {});
   }
+  } catch (e) { return act.fail(`Stopped after ${summary.imported} imported: ${e.message}`); }   // never left "running" forever
   act.done(`${summary.imported} imported, ${summary.duplicates} duplicates, ${summary.failed} failed${summary.quarantined ? `, ${summary.quarantined} quarantined` : ''}`);
 }));
 
@@ -113,7 +117,14 @@ systemRouter.patch('/settings', ah(async (req, res) => {
       const pw = k.replace(/\.url$/, '.password');
       if (pw in DEFAULT_SETTINGS && String(v) !== String(getSetting(k) || '') && !(pw in (req.body || {}) && !/^•+$/.test(String(req.body[pw])))) setSetting(pw, '');
     }
-    setSetting(k, v);
+    // each setting keeps the type of its default; numbers can't go negative (a negative "keep deleted items" emptied
+    // Recently Deleted at once)
+    const def = DEFAULT_SETTINGS[k];
+    let val = v;
+    if (typeof def === 'number') { val = Number(v); if (!Number.isFinite(val) || val < 0) throw bad(`${k} must be a number of 0 or more`); }
+    else if (typeof def === 'boolean') val = v === true || v === 'true' || v === 1;
+    else if (typeof def === 'string' && typeof v !== 'string') throw bad(`${k} must be text`);
+    setSetting(k, val);
     if (k === 'playback.hwaccel') detectHw(true);
   }
   res.json({ ok: true });
@@ -148,28 +159,51 @@ systemRouter.post('/settings/encryption', ah(async (req, res) => {
     setSetting('library.encrypt', false);
   }
   const target = enable ? 1 : 0;
-  const rows = db.prepare('SELECT * FROM media WHERE encrypted != ? AND encrypted != 2').all(target);
+  const pending = () => db.prepare('SELECT id FROM media WHERE encrypted != ? AND encrypted != 2').all(target).map((r) => r.id);
+  let ids = pending();
   // nothing to convert (e.g. everything is already end-to-end encrypted): no "Encrypting 0 items" in Activity
-  if (!rows.length) return res.json({ ok: true, count: 0 });
-  const act = startActivity('main', 'encrypt', `${enable ? 'Encrypting' : 'Decrypting'} ${rows.length} items`);
+  if (!ids.length) return res.json({ ok: true, count: 0 });
+  const act = startActivity('main', 'encrypt', `${enable ? 'Encrypting' : 'Decrypting'} ${ids.length} items`);
   encJob = act;
-  res.json({ ok: true, count: rows.length });
+  res.json({ ok: true, count: ids.length });
   let i = 0;
+  const failed = new Set();
+  let lastError = '';
   try {
-    for (const m of rows) {
-      const files = [[originalPath(m), originalPath({ ...m, encrypted: target })], [thumbPath(m), thumbPath({ ...m, encrypted: target })],
-        [copyPath(m, 'mp4'), copyPath({ ...m, encrypted: target }, 'mp4')], [copyPath(m, 'jpg'), copyPath({ ...m, encrypted: target }, 'jpg')]];
-      for (const [from, to] of files) {
-        if (!fs.existsSync(from)) continue;
-        if (target) await encryptFile(from, to); else await decryptToFile(from, to);
-        await fs.promises.unlink(from);
+    // passes until nothing is left: items imported while it runs (started before the setting changed) are picked up too
+    while (ids.length) {
+      for (const id of ids) {
+        try {
+          const ok = await withItem(id, () => convertItemEncryption(id, target));
+          if (ok === false) failed.add(id);
+        } catch (e) { failed.add(id); lastError = e.message; }
+        i++;
+        act.update({ progress: Math.min(1, i / Math.max(i, ids.length)), detail: `${i} done` });
       }
-      db.prepare('UPDATE media SET encrypted = ? WHERE id = ?').run(target, m.id);
-      act.update({ progress: ++i / rows.length, detail: `${i} / ${rows.length}` });
+      ids = pending().filter((id) => !failed.has(id));
     }
-    act.done();
+    if (failed.size) act.fail(`${i - failed.size} done, ${failed.size} couldn't be ${enable ? 'encrypted' : 'decrypted'}${lastError ? ` (${lastError})` : ''}`);
+    else act.done();
   } catch (e) { act.fail(e); } finally { encJob = null; }
 }));
+
+/** one item's files to encrypted (1) or readable (0). Re-reads the item (inside withItem), works per file, and is safe to
+ *  re-run after a crash: a file already in the target form counts as done. The item is marked only when its original
+ *  is in the target form; false when its original is missing. */
+async function convertItemEncryption(id, target) {
+  const m = db.prepare('SELECT * FROM media WHERE id = ?').get(id);
+  if (!m || m.encrypted === 2 || m.encrypted === target) return true;
+  const n = { ...m, encrypted: target };
+  const files = [[originalPath(m), originalPath(n)], [thumbPath(m), thumbPath(n)], [copyPath(m, 'mp4'), copyPath(n, 'mp4')], [copyPath(m, 'jpg'), copyPath(n, 'jpg')]];
+  for (const [from, to] of files) {
+    if (!fs.existsSync(from)) continue;   // missing, or already converted by an earlier run
+    if (target) await encryptFile(from, to); else await decryptToFile(from, to);
+    await fs.promises.unlink(from).catch(() => {});
+  }
+  if (!fs.existsSync(originalPath(n))) return false;
+  db.prepare('UPDATE media SET encrypted = ? WHERE id = ?').run(target, m.id);
+  return true;
+}
 
 // ---------- system ----------
 async function dirSize(d) {

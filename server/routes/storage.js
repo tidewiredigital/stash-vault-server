@@ -3,7 +3,7 @@
 import express from 'express';
 import { db, getSetting, setSetting } from '../db.js';
 import { ah, bad, notFound, HttpError } from '../util.js';
-import { libraryStatus, moveMediaFiles } from '../storage.js';
+import { libraryStatus, moveMediaFiles, withItem } from '../storage.js';
 import { startActivity } from '../activity.js';
 
 export const storageRouter = express.Router();
@@ -27,6 +27,7 @@ storageRouter.get('/storage', (req, res) => {
 });
 
 storageRouter.put('/storage', (req, res) => {
+  if (req.vault !== 'main') throw new HttpError(404, 'Not found');   // a server-wide setting: never from a decoy session
   const v = req.body?.newItems;
   if (v !== 'library' && v !== 'appdata') throw bad('newItems must be "library" or "appdata"');
   if (v === 'library' && !libraryStatus().ready) throw new HttpError(409, "The Library folder isn't set up. Map a folder to /library in the container settings first.", 'library_missing');
@@ -34,20 +35,25 @@ storageRouter.put('/storage', (req, res) => {
   res.json({ ok: true, newItems: v });
 });
 
-/** one item, right away (the app's ⋯ menu) */
+/** one item (the app's ⋯ menu, or one step of a bulk move): re-read inside the item's lock, so a job that changed or
+ *  deleted it meanwhile (encryption, reseal, permanent delete) is seen */
 async function moveOne(m, to) {
-  const r = await moveMediaFiles(m, to);
-  if (!r) return false;
-  db.prepare('UPDATE media SET location = ? WHERE id = ?').run(to, m.id);
-  await r.commit();
-  return true;
+  return withItem(m.id, async () => {
+    const cur = db.prepare('SELECT * FROM media WHERE id = ?').get(m.id);
+    if (!cur) return false;
+    const r = await moveMediaFiles(cur, to);
+    if (!r) return false;
+    db.prepare('UPDATE media SET location = ? WHERE id = ?').run(to, cur.id);
+    await r.commit();
+    return true;
+  });
 }
 
 storageRouter.post('/media/:id/location', ah(async (req, res) => {
   const to = req.body?.to;
   const m = db.prepare('SELECT * FROM media WHERE id = ? AND vault = ?').get(Number(req.params.id), req.vault);
   if (!m) throw notFound();
-  if (bulk && bulk.vault === req.vault) throw new HttpError(409, 'A move of the whole library is running. Try again when it finishes.');
+  if (bulk) throw new HttpError(409, 'A move is running. Try again when it finishes.');
   const moved = await moveOne(m, to);
   res.json({ ok: true, moved, location: to });
 }));
@@ -57,7 +63,7 @@ storageRouter.post('/storage/move', ah(async (req, res) => {
   const to = req.body?.to;
   if (to !== 'library' && to !== 'appdata') throw bad('to must be "library" or "appdata"');
   if (to === 'library' && !libraryStatus().ready) throw new HttpError(409, "The Library folder isn't set up. Map a folder to /library in the container settings first.", 'library_missing');
-  if (bulk) throw new HttpError(409, 'A move is already running');
+  if (bulk) throw new HttpError(409, 'A move is running. Try again when it finishes.');
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Boolean) : null;
   const rows = db.prepare("SELECT * FROM media WHERE vault = ? AND IFNULL(location, 'appdata') != ?").all(req.vault, to)
     .filter((m) => !ids || ids.includes(m.id));

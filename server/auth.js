@@ -184,13 +184,17 @@ async function verifyAsync(secret, stored) {
 authRouter.post('/login', ah(async (req, res) => {
   const ip = clientIp(req);
   const f = loginFails.get(ip) || { n: 0, until: 0 };
-  if (f.until > now()) throw new HttpError(429, `Too many attempts. Try again in ${Math.ceil((f.until - now()) / 1000)}s`);
+  const ipBlocked = f.until > now();
+  if (ipBlocked) await new Promise((r) => setTimeout(r, 1000));
   const limited = globalLimited();
   if (limited) await new Promise((r) => setTimeout(r, 1000));
   const { username, password } = req.body || {};
   // the password hash is always checked, so the time taken doesn't reveal whether the username was right
   const passOk = await verifyAsync(password || '', getSetting('auth.passwordHash'));
   const ok = passOk && String(username || '').trim().toLowerCase() === String(getSetting('auth.username') || '').toLowerCase();
+  // the right password always works (another device behind the same address can't lock you out); wrong ones are refused
+  // while the address is blocked, without counting toward the block again
+  if (!ok && ipBlocked) throw new HttpError(429, `Too many attempts. Try again in ${Math.ceil((f.until - now()) / 1000)}s`);
   if (!ok) {
     f.n++; if (f.n >= 5) f.until = now() + Math.min(15 * 60_000, 30_000 * 2 ** (f.n - 5));
     loginFails.set(ip, f);
@@ -242,16 +246,34 @@ function unlockSession(s, vault) {
   touchCache.delete(s.id);
 }
 
+// wrong passcodes are counted for the whole server, not per sign-in: signing in again (with the password, which a
+// coercer may have been handed along with the decoy passcode) used to start the count over, so the passcode could be
+// guessed 10 at a time. Kept in settings, so a restart doesn't reset it either.
+const pinFails = () => getSetting('auth.pinFails') || { n: 0, until: 0 };
+function pinFailed() {
+  const f = pinFails();
+  const n = f.n + 1;
+  const until = n >= 5 ? now() + Math.min(60 * 60_000, 30_000 * 2 ** Math.min(n - 5, 7)) : 0;
+  setSetting('auth.pinFails', { n, until });
+  return { n, until };
+}
+
 authRouter.post('/unlock', requireAuth, ah(async (req, res) => {
   const s = req.session;
-  if (s.pin_block_until > now()) throw new HttpError(429, `Try again in ${Math.ceil((s.pin_block_until - now()) / 1000)}s`, 'pin_blocked');
+  const g = pinFails();
+  const blockedUntil = Math.max(s.pin_block_until || 0, g.until || 0);
+  if (blockedUntil > now()) throw new HttpError(429, `Try again in ${Math.ceil((blockedUntil - now()) / 1000)}s`, 'pin_blocked');
   const pin = String(req.body?.pin || '');
   // both checks always run, so timing can't tell the decoy passcode from the real one
   const decoy = getSetting('auth.decoyPinHash');
   const isMain = verifySecret(pin, getSetting('auth.pinHash'));
   const isDecoy = verifySecret(pin, decoy || getSetting('auth.pinHash')) && !!decoy;
-  if (isMain) { unlockSession(s, 'main'); return res.json({ ok: true }); }
-  if (isDecoy) { unlockSession(s, 'decoy'); return res.json({ ok: true }); }
+  if (isMain || isDecoy) {
+    setSetting('auth.pinFails', null);
+    unlockSession(s, isMain ? 'main' : 'decoy');
+    return res.json({ ok: true });
+  }
+  const global = pinFailed();
   const fails = s.failed_pins + 1;
   logBreakin(req, 'pin', `attempt ${fails}`);
   const max = Number(getSetting('lock.maxFails'));
@@ -262,7 +284,7 @@ authRouter.post('/unlock', requireAuth, ah(async (req, res) => {
   }
   const block = fails >= 5 ? Math.min(15 * 60_000, 30_000 * 2 ** (fails - 5)) : 0;
   db.prepare('UPDATE sessions SET failed_pins = ?, pin_block_until = ? WHERE id = ?').run(fails, block ? now() + block : 0, s.id);
-  throw new HttpError(401, 'Incorrect passcode', block ? 'pin_blocked' : 'pin_wrong');
+  throw new HttpError(401, 'Incorrect passcode', block || global.until ? 'pin_blocked' : 'pin_wrong');
 }));
 
 authRouter.post('/password', requireMain, ah(async (req, res) => {
@@ -373,8 +395,11 @@ authRouter.post('/webauthn/auth-verify', requireAuth, ah(async (req, res) => {
       credential: { id: cred.id, publicKey: new Uint8Array(cred.public_key), counter: cred.counter, transports: JSON.parse(cred.transports || '[]') },
     });
   } catch (e) { logBreakin(req, 'biometric', e.message); throw bad('Biometric verification failed'); }
+  // a challenge is good for one try, whatever the outcome
+  db.prepare('UPDATE sessions SET challenge = NULL WHERE id = ?').run(req.session.id);
   if (!v.verified) { logBreakin(req, 'biometric', 'not verified'); throw bad('Biometric verification failed'); }
   db.prepare('UPDATE credentials SET counter = ? WHERE id = ?').run(v.authenticationInfo.newCounter, cred.id);
+  setSetting('auth.pinFails', null);
   unlockSession(req.session, 'main');
   res.json({ ok: true });
 }));
