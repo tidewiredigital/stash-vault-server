@@ -58,10 +58,6 @@ recreate the container. Your library and settings live in `/config` and are kept
 [apps.tidewiredigital.com/stash-vault/support](https://apps.tidewiredigital.com/stash-vault/support/) ·
 support@tidewiredigital.com
 
-## About
-
-Built by Tidewire Digital, AI-assisted.
-
 ## License
 
 [GNU AGPL-3.0](LICENSE). You can use, change and share it; if you run a modified version for other people, you share your changes too.
