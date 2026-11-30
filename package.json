@@ -1,0 +1,27 @@
+{
+  "name": "stash",
+  "version": "2.10.0",
+  "private": true,
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0",
+    "archiver": "^8.0.0",
+    "better-sqlite3": "^13.2.0",
+    "cheerio": "^1.2.0",
+    "cookie-parser": "^1.4.7",
+    "express": "^4.22.3",
+    "file-type": "^22.3.0",
+    "hls.js": "^1.7.4",
+    "htm": "^3.1.1",
+    "preact": "^11.2.0",
+    "sharp": "^0.35.5"
+  }
+}

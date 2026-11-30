@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>StashVault</Name>
+  <Repository>ghcr.io/tidewiredigital/stash-vault-server:latest</Repository>
+  <Registry>https://github.com/tidewiredigital/stash-vault-server/pkgs/container/stash-vault-server</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://apps.tidewiredigital.com/stash-vault/support/</Support>
+  <Project>https://github.com/tidewiredigital/stash-vault-server</Project>
+  <Overview>The free home server for the Stash Vault iPhone and iPad app. End-to-end encrypted backups and offloading (the server only stores ciphertext), a web dashboard to browse and organize your library from any computer, Send to Server for saving the photos and videos you pick from a page, and video conversion with Intel Quick Sync. No accounts, no telemetry: it only talks to your own devices.</Overview>
+  <Category>MediaApp:Photos Backup:</Category>
+  <WebUI>http://[IP]:[PORT:8686]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/tidewiredigital/stash-vault-server/main/unraid/stash-vault.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/tidewiredigital/stash-vault-server/main/icon.png</Icon>
+  <ExtraParams>--shm-size=1g</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="Port" Target="8686" Default="8686" Mode="tcp" Description="The app and the web dashboard (HTTP and HTTPS on the same port)." Type="Port" Display="always" Required="true" Mask="false">8686</Config>
+  <Config Name="AppData" Target="/config" Default="/mnt/user/appdata/stash-vault" Mode="rw" Description="Database, settings and your library (in /config/media)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/stash-vault</Config>
+  <Config Name="Library folder (optional)" Target="/library" Default="/mnt/user/media/Stash" Mode="rw" Description="Keep your photos and videos on the array instead of App Data (cache). Leave empty to keep everything in App Data. Choose it in Stash: Settings → Storage." Type="Path" Display="always" Required="false" Mask="false">/mnt/user/media/Stash</Config>
+  <Config Name="Import folder" Target="/import" Default="/mnt/user/appdata/stash-vault/import" Mode="rw" Description="Drop files here from a computer, then Settings → Import Folder → Import Now." Type="Path" Display="always" Required="false" Mask="false">/mnt/user/appdata/stash-vault/import</Config>
+  <Config Name="Intel GPU" Target="/dev/dri" Default="/dev/dri" Mode="" Description="Intel Quick Sync for video conversion. Remove if you have no Intel GPU." Type="Device" Display="always" Required="false" Mask="false">/dev/dri</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="TZ" Target="TZ" Default="America/New_York" Mode="" Description="Time zone" Type="Variable" Display="advanced" Required="false" Mask="false">America/New_York</Config>
+</Container>
