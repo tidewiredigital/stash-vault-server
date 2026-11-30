@@ -3,27 +3,30 @@
 The free, self-hosted home server for **[Stash Vault](https://apps.tidewiredigital.com/stash-vault/)**, the private
 photo and video vault for iPhone and iPad.
 
-Stash Vault works on its own. The server is optional, and gives your library a home of your own:
+Stash Vault works on its own. The server is optional, and gives your library a home of your own.
 
-- **End-to-end encrypted backups.** The iPhone encrypts everything before it leaves the phone; the server only stores
-  ciphertext and never has the key.
-- **Free up space.** Keep older items only on the server; they stream back when you open them.
-- **Web dashboard.** Backup status, storage and activity at a glance, and your library in any browser. iPhone backups
-  are decrypted right in the browser with your recovery key (the page must be opened over `https://`).
-- **Send to Server.** Send a page from the app; the server lists the photos and videos it found, and saves the ones
-  you pick.
-- **Video conversion** with Intel Quick Sync, so everything plays on iPhone.
-- **Private by design.** No accounts and no telemetry. The server only talks to your own devices, and to the pages you
-  send it.
+![The web dashboard: your library in any browser](screenshots/web-photos.jpg)
+
+## Features
+
+| | |
+|---|---|
+| **End-to-end encrypted backups** | Your iPhone encrypts everything before it leaves the phone. The server only stores encrypted files and never has the key. |
+| **Free up space** | Keep older items only on the server. They stream back to the app when you open them. |
+| **Web dashboard** | Browse, search and organize your library from any computer: albums, people, tags, favorites, split view. Encrypted iPhone backups open right in the browser with your recovery key. |
+| **Send to Server** | Send a page from the app; the server lists the photos and videos it found and saves the ones you pick. New items are encrypted automatically. |
+| **Library folder** | Keep your files on the array instead of the cache drive, and move them back and forth any time. |
+| **Video conversion** | Intel Quick Sync (or CPU) converts videos so everything plays on iPhone. |
+| **Private by design** | No accounts, no telemetry. The server only talks to your own devices and the pages you send it. |
+
+![Albums and collections in the web dashboard](screenshots/web-collections.jpg)
 
 ## Install
 
 ### Unraid
 
-**Docker → Add Container**, paste this into **Template**:
-`https://raw.githubusercontent.com/tidewiredigital/stash-vault-server/main/unraid/stash-vault.xml`
-
-Check the paths (AppData holds your library), then **Apply**.
+Open the **Apps** tab, search for **Stash Vault**, and click **Install**. Check the paths (AppData holds your library),
+then **Apply**.
 
 ### Docker
 

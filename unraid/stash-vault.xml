@@ -15,6 +15,8 @@
   <TemplateURL>https://raw.githubusercontent.com/tidewiredigital/stash-vault-server/main/unraid/stash-vault.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/tidewiredigital/stash-vault-server/main/icon.png</Icon>
   <License>AGPL-3.0</License>
+  <Screenshot>https://raw.githubusercontent.com/tidewiredigital/stash-vault-server/main/screenshots/web-photos.jpg</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/tidewiredigital/stash-vault-server/main/screenshots/web-collections.jpg</Screenshot>
   <ExtraParams>--shm-size=1g</ExtraParams>
   <PostArgs/>
   <CPUset/>
