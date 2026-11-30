@@ -5,7 +5,7 @@ photo and video vault for iPhone and iPad.
 
 Stash Vault works on its own. The server is optional, and gives your library a home of your own.
 
-![The web dashboard: your library in any browser](screenshots/web-photos.jpg)
+![The web dashboard overview: backups, storage, library and server health at a glance](screenshots/web-overview.jpg)
 
 ## Features
 
@@ -19,7 +19,9 @@ Stash Vault works on its own. The server is optional, and gives your library a h
 | **Video conversion** | Intel Quick Sync (or CPU) converts videos so everything plays on iPhone. |
 | **Private by design** | No accounts, no telemetry. The server only talks to your own devices and the pages you send it. |
 
-![Albums and collections in the web dashboard](screenshots/web-collections.jpg)
+![Your library in any browser](screenshots/web-photos.jpg)
+
+![End-to-end encrypted backups stay locked on the server until you unlock them in your browser](screenshots/web-encrypted-collections.jpg)
 
 ## Install
 

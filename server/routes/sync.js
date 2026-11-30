@@ -98,7 +98,7 @@ async function uploadSealed(req, res) {
       vault: v, uid, filename: path.basename(String(meta.filename || `item.${ext}`)).slice(0, 255), ext, kind, mime: String(meta.mime || 'application/octet-stream').slice(0, 100),
       size: Number(meta.size) || 0, width: Number(meta.width) || 0, height: Number(meta.height) || 0, duration: Number(meta.duration) || null,
       sha256: sha, added_at: now(), taken_at: Math.round(Number(meta.taken_at) || now()), encrypted: 2, playable: 1, location: m.location,
-      source: meta.source || 'app', source_url: meta.source_url || null, source_name: meta.source_name || null, meta: '{}',
+      source: meta.source === 'browser' ? 'browser' : 'app', source_url: meta.source_url || null, source_name: meta.source_name || null, meta: '{}',
     };
     const cols = Object.keys(row);
     const id = Number(db.prepare(`INSERT INTO media (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => row[c])).lastInsertRowid);
@@ -154,7 +154,7 @@ syncRouter.put('/upload', ah(async (req, res) => {
       req.pipe(out); out.on('finish', resolve); out.on('error', reject); req.on('error', reject);
     });
     const r = await importMany([{ path: file, name, mode: 'move', mtime: meta.taken_at || null }], {
-      vault: req.vault, dest: {}, mode: 'move', source: meta.source || 'app', sourceUrl: meta.source_url || '', sourceName: meta.source_name || '',
+      vault: req.vault, dest: {}, mode: 'move', source: meta.source === 'browser' ? 'browser' : 'app', sourceUrl: meta.source_url || '', sourceName: meta.source_name || '',
     });
     const id = r.mediaIds[0];
     if (!id) throw bad(r.errors[0] || 'Import failed');

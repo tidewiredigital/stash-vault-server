@@ -149,6 +149,8 @@ systemRouter.post('/settings/encryption', ah(async (req, res) => {
   }
   const target = enable ? 1 : 0;
   const rows = db.prepare('SELECT * FROM media WHERE encrypted != ? AND encrypted != 2').all(target);
+  // nothing to convert (e.g. everything is already end-to-end encrypted): no "Encrypting 0 items" in Activity
+  if (!rows.length) return res.json({ ok: true, count: 0 });
   const act = startActivity('main', 'encrypt', `${enable ? 'Encrypting' : 'Decrypting'} ${rows.length} items`);
   encJob = act;
   res.json({ ok: true, count: rows.length });
