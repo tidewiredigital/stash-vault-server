@@ -24,7 +24,7 @@ Stash Vault works on its own. The server is optional, and gives your library a h
 | **Send to Server** | Send a page from the app; the server lists the photos and videos it found and saves the ones you pick. New items are encrypted automatically. |
 | **Library folder** | Your photos and videos live on a storage drive (by default a share on the array), not the cache drive. See where they are and move them back and forth any time in Settings → Storage. |
 | **Video conversion** | Intel Quick Sync (or CPU) converts videos so everything plays on iPhone. |
-| **Private share links** | Share photos and videos with a link that ends after an hour, a day, a week or a month (or after a number of views), with an optional password. The app encrypts them before upload and the key stays in the link, so this server can't see them. |
+| **Private share links** | Share photos and videos with a link, with an optional password. Links for anyone open from anywhere with no setup and end within 15 minutes to a day; links for your home network can last up to a month. The app encrypts them before upload and the key stays in the link, so this server can't see them. |
 | **Live sync** | With the app open on your iPhone and iPad, changes on one show up on the other within seconds. |
 | **Private by design** | No accounts, no telemetry. The server only talks to your own devices and the pages you send it. |
 
@@ -64,8 +64,14 @@ without it they stay in `/config`. Settings → Storage on the web page shows wh
 To reach the server away from home, use a private network such as Tailscale or WireGuard rather than opening a port
 on your router.
 
-Share links only open where your server can be reached. To share with people outside your network, put the server
-behind a reverse proxy with a real certificate and forward only `/s/`, `/share/` and `/api/s/` to it.
+**Sharing with people outside your home needs no setup.** When you make a share link for "Anyone with the Link", the
+server opens its *share door*: a separate little web server that only answers links made for anyone (nothing else on
+your server exists there), reachable through a temporary `https://….trycloudflare.com` address from a Cloudflare
+quick tunnel (an outgoing connection: no account, router port or domain). The door shuts within half a minute of the
+last such link ending, and these links last 15 minutes, 1 hour or 1 day at most. You can turn this off in the app
+(Settings → Share Links → Allow Links for Anyone), or enter your own public address there instead (a reverse proxy
+with a real certificate that forwards only `/s/`, `/share/` and `/api/s/`). Links made for your home network only open
+where your server can be reached.
 
 ## Security
 

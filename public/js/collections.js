@@ -1,6 +1,6 @@
 import { html, useState, useEffect, useStore, app, get, post, patch, del, bus, useBus, cls, thumbUrl, fmtSize } from './lib.js';
 import { Icon } from './icons.js';
-import { GBtn, NavBar, menu, toast, toastErr, confirmBox, promptBox, Empty, Spinner, List, Row, Seg } from './ui.js';
+import { GBtn, NavBar, menu, toast, toastErr, confirmBox, promptBox, Empty, Spinner, List, Row, Seg, runAction } from './ui.js';
 import { usePane } from './ctx.js';
 import { SplitBtn } from './shell.js';
 import { openImport } from './upload.js';
@@ -207,7 +207,7 @@ export function PerformersView({ isRoot }) {
     <div class="topfade" />
     <${NavBar} back=${!isRoot} onBack=${nav.pop} title="People" subtitle=${list ? `${list.length} ${list.length === 1 ? 'person' : 'people'}` : ''} actions=${html`
       <${GBtn} icon="sort" title="Sort" onClick=${(e) => menu(e.currentTarget, [{ label: 'Name', checked: sort === 'name', onClick: () => setSort('name') }, { label: 'Most Items', checked: sort === 'count', onClick: () => setSort('count') }])} />
-      <${GBtn} icon="plus" title="New Person" onClick=${async () => { const n = await promptBox('New Person', { placeholder: 'Name', ok: 'Add' }); if (n) { await post('performers', { name: n }); load(); } }} />`} />
+      <${GBtn} icon="plus" title="New Person" onClick=${() => runAction(async () => { const n = await promptBox('New Person', { placeholder: 'Name', ok: 'Add' }); if (n) { await post('performers', { name: n }); load(); } })} />`} />
   </div>`;
 }
 

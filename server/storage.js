@@ -345,7 +345,7 @@ export async function writeBuffer(dst, buf, encrypted) {
 /**
  * Send a file (optionally encrypted) with HTTP Range support.
  */
-export async function sendFile(req, res, file, { encrypted, mime, filename, download, cache = 'private, max-age=31536000, immutable' }) {
+export async function sendFile(req, res, file, { encrypted, mime, filename, download, cache = 'no-store' }) {
   let size;
   try { size = encrypted ? await encryptedSize(file) : (await fs.promises.stat(file)).size; }
   catch { res.status(404).end(); return; }

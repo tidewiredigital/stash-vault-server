@@ -3,9 +3,14 @@
 //
 // Format (must match the app, ShareLinks.swift):
 //   content key = HKDF-SHA256(ikm = linkKey [|| PBKDF2-SHA256(password, salt, iterations)], salt "stash-share-v1", info = link id)
+//   open proof  = HKDF-SHA256(ikm = linkKey, salt "stash-share-open-v1", info = link id), sent as X-Share-Proof
+//   pw proof    = HKDF-SHA256(ikm = linkKey || PBKDF2(...), salt "stash-share-pw-v1", info = link id), sent as X-Share-Check
+//   (the server keeps only SHA-256 hashes of the two proofs, so it can check them but can't make them or the key)
 //   manifest    = nonce(12) | AES-256-GCM ciphertext+tag, associated data "stash-share-manifest/<id>"
 //   each file   = "STS1" | chunk size u32 LE | plain size u64 LE | chunks of nonce(12) | ciphertext | tag(16),
 //                 chunk i bound to "stash-share/<id>/<name>/<i>/<1 if last else 0>"
+// Videos stream through a service worker (sw.js) that decrypts only the chunks being played, so they can be as big as
+// a link allows; browsers without one fall back to decrypting the whole video in memory (up to 512 MB).
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
@@ -15,10 +20,54 @@
   const fragment = location.hash.slice(1);
   let token = null; let key = null; let manifest = null;
   const urls = new Map(); // "<n>.t" / "<n>.f" → object URL
+  const streams = new Map(); // n → what the service worker needs to play video n
+
+  // ---------- streaming videos ----------
+  let swReady = null;
+  function startWorker() {
+    if (!('serviceWorker' in navigator) || !window.ReadableStream) return;
+    swReady = navigator.serviceWorker.register('/s/sw.js', { scope: '/s/' }).then(async () => {
+      if (navigator.serviceWorker.controller) return true;
+      // a first visit: the worker takes over this page as soon as it's running
+      return new Promise((resolve) => {
+        const t = setTimeout(() => resolve(!!navigator.serviceWorker.controller), 6000);
+        navigator.serviceWorker.addEventListener('controllerchange', () => { clearTimeout(t); resolve(true); }, { once: true });
+      });
+    }).catch(() => false);
+    // the browser restarted the worker: it asks again for a video's key
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      const m = e.data || {};
+      if (m.t === 'need' && m.id === id && e.ports[0]) e.ports[0].postMessage(streams.get(m.n) || null);
+    });
+    navigator.serviceWorker.startMessages();   // listening with addEventListener doesn't start delivery by itself
+  }
+  async function streamUrl(i, it) {
+    if (!swReady || !(await swReady) || !navigator.serviceWorker.controller) return null;
+    if (!streams.has(i)) {
+      const r = await api(`/blob/${i}.f`, { headers: { 'X-Share-Token': token, Range: 'bytes=0-15' } });
+      const h = new DataView(await r.arrayBuffer());
+      if (h.byteLength < 16 || h.getUint32(0, false) !== 0x53545331) throw new Error('Damaged file');
+      const chunk = h.getUint32(4, true);
+      const size = h.getUint32(8, true) + h.getUint32(12, true) * 2 ** 32;
+      if (!chunk || chunk > 64 * 1024 * 1024) throw new Error('Damaged file');
+      // raw bytes: Safari drops a CryptoKey sent to a worker
+      const keyRaw = new Uint8Array(await crypto.subtle.exportKey('raw', key));
+      streams.set(i, { keyRaw, token, mime: it.mime || 'video/mp4', name: it.name || `video-${i + 1}.mp4`, chunk, size });
+    }
+    const e = streams.get(i);
+    await new Promise((resolve) => {
+      const ch = new MessageChannel(); const t = setTimeout(resolve, 2000);
+      ch.port1.onmessage = () => { clearTimeout(t); resolve(); };
+      navigator.serviceWorker.controller.postMessage({ t: 'add', id, n: i, ...e }, [ch.port2]);
+    });
+    return `/s/_v/${id}/${i}/${encodeURIComponent(e.name)}`;
+  }
 
   function status(text, isErr) {
     const s = $('status');
     s.hidden = !text; s.textContent = text || ''; s.classList.toggle('err', !!isErr);
+    // "Decrypted in your browser…" means nothing under an error like "This link was turned off"
+    const foot = document.querySelector('footer'); if (foot) foot.hidden = !!(text && isErr);
   }
   function b64url(s) {
     const t = s.replace(/-/g, '+').replace(/_/g, '/');
@@ -45,16 +94,21 @@
     return r;
   }
 
-  async function deriveKey(linkKey, password, kdf) {
-    let ikm = linkKey;
-    if (kdf) {
-      const pw = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
-      const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64url(kdf.salt), iterations: kdf.iterations }, pw, 256);
-      ikm = concat(linkKey, new Uint8Array(bits));
-    }
+  async function keyMaterial(linkKey, password, kdf) {
+    if (!kdf) return linkKey;
+    const pw = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64url(kdf.salt), iterations: kdf.iterations }, pw, 256);
+    return concat(linkKey, new Uint8Array(bits));
+  }
+  async function deriveKey(ikm) {
     const base = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveKey']);
     return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('stash-share-v1'), info: enc.encode(id) },
-      base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      base, { name: 'AES-GCM', length: 256 }, true, ['decrypt']);
+  }
+  async function proof(ikm, label) {
+    const base = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode(label), info: enc.encode(id) }, base, 256);
+    return btoa(String.fromCharCode(...new Uint8Array(bits))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
   async function openManifest(k, sealed) {
@@ -154,8 +208,31 @@
     $('lbname').textContent = it.name || '';
     $('lbsave').removeAttribute('href');
     body.textContent = '';
-    if (it.kind === 'video' && it.size > MAX_VIDEO) {
-      const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'This video is too big to open in a browser.'; body.append(p); return;
+    if (it.kind === 'video') {
+      let u = null;
+      try { u = await streamUrl(i, it); } catch (e) {
+        if (current !== i) return;
+        const p = document.createElement('p'); p.className = 'muted';
+        p.textContent = e.status === 403 ? 'This view has timed out. Reload the page to open the link again.' : `Couldn't open this video: ${e.message}`;
+        body.append(p); return;
+      }
+      if (current !== i) return;
+      if (u) {
+        const v = document.createElement('video'); v.controls = true; v.playsInline = true; v.autoplay = true; v.preload = 'metadata';
+        v.addEventListener('error', () => {
+          if (current !== i) return;
+          const p = document.createElement('p'); p.className = 'muted';
+          p.textContent = 'This browser can\'t play this video. Use Save to download it and play it on your device.';
+          body.append(p);
+        });
+        v.src = u; body.append(v);
+        $('lbsave').href = `${u}?dl=1`; $('lbsave').download = it.name || `video-${i + 1}.mp4`;
+        return;
+      }
+      if (it.size > MAX_VIDEO) {
+        const p = document.createElement('p'); p.className = 'muted';
+        p.textContent = 'This browser can\'t open videos this big. Open the link in Safari, Chrome, Edge or Firefox.'; body.append(p); return;
+      }
     }
     const wrap = document.createElement('div'); wrap.className = 'muted';
     const label = document.createElement('p'); label.textContent = it.kind === 'video' ? `Decrypting video (${human(it.size || 0)})…` : 'Decrypting…';
@@ -183,8 +260,8 @@
   }
 
   // ---------- start ----------
-  async function unlockAndShow(info, linkKey, sealed, password) {
-    key = await deriveKey(linkKey, password, info.kdf);
+  async function reveal(info, ikm, sealed) {
+    key = await deriveKey(ikm);
     manifest = await openManifest(key, sealed);
     if (!Array.isArray(manifest.items)) throw new Error('Damaged link');
     $('pw').hidden = true;
@@ -196,24 +273,41 @@
     renderGrid();
   }
 
-  async function open(info, linkKey) {
-    status('Opening…');
-    const j = await (await api('/open', { method: 'POST' })).json();
+  // the server hands out the (encrypted) contents only to someone who shows it the key, and the password if there is
+  // one; a wrong password uses up no view
+  async function fetchManifest(linkKey, ikm) {
+    const headers = { 'X-Share-Proof': await proof(linkKey, 'stash-share-open-v1') };
+    if (ikm !== linkKey) headers['X-Share-Check'] = await proof(ikm, 'stash-share-pw-v1');
+    const j = await (await api('/open', { method: 'POST', headers })).json();
     token = j.token;
-    const sealed = b64url(j.manifest.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
-    if (!info.kdf) return unlockAndShow(info, linkKey, sealed, '');
+    return b64url(j.manifest.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+  }
+
+  async function open(info, linkKey) {
+    if (!info.kdf) {
+      status('Opening…');
+      return reveal(info, linkKey, await fetchManifest(linkKey, linkKey));
+    }
     status('');
     $('pw').hidden = false; $('pwinput').focus();
     $('pw').addEventListener('submit', async (e) => {
       e.preventDefault();
       $('pwerr').hidden = true;
       const btn = $('pw').querySelector('button'); btn.disabled = true;
-      try { await unlockAndShow(info, linkKey, sealed, $('pwinput').value); }
-      catch { $('pwerr').hidden = false; } finally { btn.disabled = false; }
+      try {
+        const ikm = await keyMaterial(linkKey, $('pwinput').value, info.kdf);
+        let sealed;
+        try { sealed = await fetchManifest(linkKey, ikm); } catch (err) {
+          if (err.status === 401) { $('pwerr').hidden = false; return; }
+          $('pw').hidden = true; status(err.message, true); return;
+        }
+        await reveal(info, ikm, sealed);
+      } catch { $('pwerr').hidden = false; } finally { btn.disabled = false; }
     });
   }
 
   async function start() {
+    startWorker();
     $('lbclose').addEventListener('click', closeBox);
     $('lbprev').addEventListener('click', () => show(current - 1));
     $('lbnext').addEventListener('click', () => show(current + 1));

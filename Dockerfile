@@ -17,6 +17,18 @@ RUN sed -i 's/^Components: main$/Components: main contrib non-free non-free-firm
       $GPU vainfo \
       ca-certificates openssl tini util-linux \
  && rm -rf /var/lib/apt/lists/*
+# cloudflared: gives the share door (links for anyone) a temporary public https address. Pinned and checked.
+ARG CLOUDFLARED_VERSION=2026.10.7
+RUN ARCH="$(dpkg --print-architecture)" \
+ && case "$ARCH" in \
+      amd64) SUM=1f99fb518b83dec2ba8d870a7cc991d82a77e6196295a3d2754ba17ab9f91872 ;; \
+      arm64) SUM=3df43aedc9ff291d1735b5cb576cb97e0b157488796db2e32b28aecabb445775 ;; \
+      *) echo "no cloudflared for $ARCH"; exit 1 ;; \
+    esac \
+ && node -e "fetch(process.argv[1]).then(r=>{if(!r.ok)throw new Error(r.status);return r.arrayBuffer()}).then(b=>require('fs').writeFileSync('/usr/local/bin/cloudflared',Buffer.from(b)))" \
+      "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${ARCH}" \
+ && echo "$SUM  /usr/local/bin/cloudflared" | sha256sum -c - \
+ && chmod 755 /usr/local/bin/cloudflared
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY package.json ./

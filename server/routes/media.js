@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import vm from 'node:vm';
 import path from 'node:path';
 import express from 'express';
 import { ZipArchive } from 'archiver';
@@ -118,7 +119,7 @@ mediaRouter.get('/media/:id/thumb', ah(async (req, res) => {
   if (m.encrypted === 2) {
     if (req.query.raw === '1') return sendFile(req, res, thumbPath(m), { encrypted: false, mime: 'application/octet-stream' });
     res.setHeader('X-Stash-Sealed', '1'); res.setHeader('X-Stash-Mime', 'image/jpeg');
-    res.setHeader('Content-Type', 'image/jpeg'); res.setHeader('Cache-Control', 'private, no-cache');
+    res.setHeader('Content-Type', 'image/jpeg'); res.setHeader('Cache-Control', 'no-store');
     return res.send(await sealedThumb());
   }
   if (m.encrypted && !keyLoaded()) {
@@ -163,7 +164,11 @@ mediaRouter.get('/media/:id/copy', ah(async (req, res) => {
 
 mediaRouter.get('/media/:id/playback', (req, res) => {
   let m = getMedia(req, req.params.id);
-  if (m.kind === 'live' && req.query.live === '1') m = db.prepare('SELECT * FROM media WHERE id = ?').get(m.live_video_id);
+  if (m.kind === 'live' && req.query.live === '1') {
+    // the moving part of a Live Photo (it can be missing, or removed since)
+    m = m.live_video_id ? db.prepare('SELECT * FROM media WHERE id = ? AND vault = ?').get(m.live_video_id, m.vault) : null;
+    if (!m) return res.status(404).json({ error: 'This Live Photo has no video' });
+  }
   if (m.encrypted === 2) return res.json({ mode: 'direct', url: `/api/media/${m.id}/file`, mime: m.mime, sealed: true });
   const sid = String(req.query.sid || 'x').replace(/[^a-zA-Z0-9]/g, '').slice(0, 24) || 'x';
   if (m.playable === 1) return res.json({ mode: 'direct', url: `/api/media/${m.id}/file`, mime: m.mime });
@@ -174,8 +179,10 @@ mediaRouter.get('/media/:id/playback', (req, res) => {
 
 mediaRouter.get('/media/:id/hls/:sid/main.m3u8', (req, res) => {
   const m = getMedia(req, req.params.id);
+  // end-to-end items are sealed on the phone: the server can't play them, so there's nothing to stream
+  if (m.encrypted === 2) throw new HttpError(404, 'Not found');
   res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Cache-Control', 'no-store');
   res.send(hlsPlaylist(m));
 });
 
@@ -183,7 +190,7 @@ mediaRouter.get('/media/:id/hls/:sid/seg/:n.ts', ah(async (req, res) => {
   const m = getMedia(req, req.params.id);
   const file = await getSegment(m, req.params.sid, Number(req.params.n));
   res.setHeader('Content-Type', 'video/mp2t');
-  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Cache-Control', 'no-store');
   fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
 }));
 
@@ -297,7 +304,9 @@ mediaRouter.post('/media/assign', (req, res) => {
 });
 
 // ---------- download ----------
-mediaRouter.get('/download', ah(async (req, res) => {
+// GET with ?ids=…, or POST with a form field `ids` for big selections (thousands of ids don't fit in a web address)
+const downloadHandler = ah(async (req, res) => {
+  if (req.method === 'POST') req.query = { ...req.query, ids: req.body?.ids, name: req.body?.name };
   const ids = String(req.query.ids || '').split(',').map(Number).filter(Boolean);
   const rows = ids.map((id) => db.prepare('SELECT * FROM media WHERE id = ? AND vault = ?').get(id, req.vault)).filter((m) => m && m.encrypted !== 2);
   if (!rows.length) throw ids.length ? sealedErr() : notFound();
@@ -321,7 +330,9 @@ mediaRouter.get('/download', ah(async (req, res) => {
     } else zip.file(originalPath(m), { name, date: new Date(m.taken_at || m.added_at) });
   }
   zip.finalize();
-}));
+});
+mediaRouter.get('/download', downloadHandler);
+mediaRouter.post('/download', express.urlencoded({ extended: false, limit: '2mb' }), downloadHandler);
 
 // ---------- renamer ----------
 const pad = (n, w) => String(n).padStart(w, '0');
@@ -342,8 +353,12 @@ function renderName(m, b, index) {
     try {
       if (String(b.find || '').length > 200) throw bad('Find text is too long');
       const re = b.regex ? new RegExp(b.find || '', b.caseSensitive ? 'g' : 'gi') : new RegExp(String(b.find || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), b.caseSensitive ? 'g' : 'gi');
-      out = b.find ? stem.replace(re, b.replace || '') : stem;
-    } catch { throw bad('Invalid regular expression'); }
+      // a pattern can be written to run for hours; it gets a moment per name, or the rename stops
+      out = b.find ? vm.runInNewContext('s.replace(re, r)', { s: stem, re, r: String(b.replace || '') }, { timeout: 100 }) : stem;
+    } catch (e) {
+      if (e?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw bad('That pattern takes too long. Try a simpler one.');
+      throw bad('Invalid regular expression');
+    }
   } else {
     const performers = db.prepare('SELECT p.name FROM performers p JOIN media_performers mp ON mp.performer_id = p.id WHERE mp.media_id = ? ORDER BY p.name').all(m.id).map((r) => r.name);
     const albums = db.prepare('SELECT a.name FROM albums a JOIN album_media am ON am.album_id = a.id WHERE am.media_id = ?').all(m.id).map((r) => r.name);
@@ -352,7 +367,7 @@ function renderName(m, b, index) {
     out = String(b.pattern || '{name}').replace(/\{(\w+)(?::([^}]*))?\}/g, (all, tok, arg) => {
       switch (tok) {
         case 'name': return stem;
-        case 'n': return pad((Number(b.start) || 1) + index, Number(arg) || 1);
+        case 'n': return pad((Number(b.start) || 1) + index, Math.min(10, Math.max(1, Number(arg) || 1)));
         case 'performer': return performers[0] || '';
         case 'performers': return performers.join(arg || ', ');
         case 'album': return albums[0] || '';

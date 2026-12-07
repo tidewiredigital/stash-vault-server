@@ -91,7 +91,7 @@ function Root({ nav }) {
     <${List}>
       <${Row} icon="lock" color="#1c1c1e" label="Lock Now" onClick=${lockApp} />
       <${Row} label="Sign Out" danger onClick=${async () => {
-        if (!await confirmBox('Sign Out?', 'You will need your username and password to sign in again.', 'Sign Out', true)) return;
+        if (!await confirmBox('Sign Out?', 'You\'ll need your username and password to sign in again.', 'Sign Out', true)) return;
         await post('/api/auth/logout'); refreshAuth();
       }} />
     <//>`;
@@ -206,7 +206,7 @@ function Appearance() {
       <${Choice} label="Controls Size" value=${uiSize} options=${[['compact', 'Compact'], ['standard', 'Standard'], ['large', 'Large']]}
         onChange=${(v) => { setUiSize(v); ls.set('uiSize', v); applyUiSize(v); }} />
     <//>
-    <${List} foot="Space kept clear at the top for the clock and Wi-Fi icons when running from the Home Screen. Saved per device — raise it if buttons sit under the status bar on your iPhone Duo.">
+    <${List} foot="Space kept clear at the top for the clock and Wi-Fi icons when running from the Home Screen. Saved per device. Raise it if buttons sit under the status bar on your iPhone Duo.">
       <${Choice} label="Status Bar Spacing" value=${inset} options=${[['auto', 'Automatic'], ['0', 'None'], ['24', 'Small'], ['44', 'Medium'], ['56', 'Large']]}
         onChange=${(v) => { setInset(v); ls.set('topInset', v); applyTopInset(v); }} />
     <//>
@@ -216,7 +216,7 @@ function Appearance() {
 function Split() {
   const [s, set] = useSettings();
   return html`
-    <${List} foot="Unfold your iPhone Duo (or use any screen wider than a phone) to get two independent panes. Each pane can show anything — Overview, Library, albums, Activity — and folding back to the outer screen returns to one pane. Drag the divider to resize; drag it to an edge to close a pane; double-tap it to swap.">
+    <${List} foot="Unfold your iPhone Duo (or use any screen wider than a phone) for two panes. Each one can show anything: Overview, Library, an album, Activity. Fold back to the outer screen for one pane again. Drag the divider to resize, drag it to an edge to close a pane, or double-tap it to swap.">
       <${Switch} label="Split Automatically on Wide Screens" k="split.auto" s=${s} set=${set} />
       <${Choice} label="Layout" value=${s['split.direction'] || 'auto'} options=${[['auto', 'Automatic'], ['cols', 'Side by Side'], ['rows', 'Top and Bottom']]} onChange=${(v) => set('split.direction', v)} />
     <//>`;
@@ -252,14 +252,14 @@ function Playback() {
       : 'Incompatible videos are converted on the fly while you watch, with a short delay when starting or seeking. MKVs with iPhone-friendly codecs are repackaged once in the background.'}>
       <${Choice} label="Incompatible Videos" value=${s['playback.strategy']} options=${[['live', 'Convert While Playing'], ['convert', 'Convert on Import']]} onChange=${(v) => set('playback.strategy', v)} />
     <//>
-    <${List} foot=${hw ? (hw.vaapi ? 'Intel Quick Sync (VAAPI) is working.' : hw.device ? `A GPU device is present but the test failed: ${hw.error || 'unknown error'}` : 'No /dev/dri device in the container — add it to the container to use your Intel iGPU.') : ''}>
+    <${List} foot=${hw ? (hw.vaapi ? 'Intel Quick Sync (VAAPI) is working.' : hw.device ? `A GPU device is present but the test failed: ${hw.error || 'unknown error'}` : 'No /dev/dri device in the container. Add it to the container to use your Intel iGPU.') : ''}>
       <${Choice} label="Hardware Acceleration" value=${s['playback.hwaccel']} options=${[['auto', 'Intel Quick Sync (Auto)'], ['off', 'Off (CPU)']]} onChange=${(v) => set('playback.hwaccel', v)} />
       <${Row} label="GPU Status" value=${hw ? (hw.vaapi ? 'Working' : 'Unavailable') : '…'} />
       <${Choice} label="Max Conversion Quality" value=${s['playback.maxHeight']} options=${[[0, 'Original'], [2160, '4K'], [1440, '1440p'], [1080, '1080p'], [720, '720p']]} onChange=${(v) => set('playback.maxHeight', v)} />
       <${Switch} label="Play AV1 Directly" sub="Only for iPhone 15 Pro and newer" k="playback.av1Direct" s=${s} set=${set} />
     <//>
     <${List}>
-      <${Row} label="Convert All Incompatible Videos Now" tint onClick=${async () => { const r = await post('system/convert-all'); toast(`${r.count} queued — see Activity`, 'ok'); }} />
+      <${Row} label="Convert All Incompatible Videos Now" tint onClick=${async () => { const r = await post('system/convert-all'); toast(`${r.count} queued. See Activity.`, 'ok'); }} />
       <${Row} label="Clear Streaming Cache" tint onClick=${async () => { await post('system/clear-cache'); toast('Cleared', 'ok'); }} />
     <//>`;
 }
@@ -270,7 +270,7 @@ function Encryption() {
   useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t); }, []);
   const toggle = async (enable) => {
     const ok = await confirmBox(enable ? 'Encrypt Library?' : 'Decrypt Library?', enable
-      ? 'Every original, thumbnail and converted copy will be encrypted with AES-256 using a key protected by your password. After the server restarts you will need to enter your password once before media can be viewed. If you forget your password, the media cannot be recovered.'
+      ? 'Every original, thumbnail and converted copy gets encrypted with AES-256, using a key protected by your password. After the server restarts, you\'ll enter your password once before anything can be viewed. If you forget it, the media can\'t be recovered.'
       : 'All media will be stored unencrypted again.', enable ? 'Continue' : 'Decrypt', enable);
     if (!ok) return;
     const pw = await promptBox('Enter Your Password', { type: 'password', autocapitalize: 'off', ok: enable ? 'Encrypt' : 'Decrypt' });
@@ -295,7 +295,7 @@ function ImportFolder() {
       <${Row} label="Waiting" value=${st ? `${st.count} files · ${fmtSize(st.bytes)}` : '…'} />
       <${Switch} label="Sub-folders Become Albums" k="import.folderAlbums" s=${s} set=${set} />
       <${Switch} label="Delete Files After Import" k="import.deleteAfter" s=${s} set=${set} />
-      <${Row} label="Import Now" tint onClick=${st?.count ? async () => { try { await post('import/folder/run', {}); toast('Importing — see Activity', 'ok'); } catch (e) { toastErr(e); } } : null} />
+      <${Row} label="Import Now" tint onClick=${st?.count ? async () => { try { await post('import/folder/run', {}); toast('Importing. See Activity.', 'ok'); } catch (e) { toastErr(e); } } : null} />
     <//>`;
 }
 

@@ -72,7 +72,7 @@ function DestPicker({ close, title, mode, confirm, initial, showModes }) {
       <div class="list">
         ${q.trim() && !exact && html`<${Row} icon="plus" color="var(--green)" tint label=${`Add “${q.trim()}”`} onClick=${() => { setNewP([...newP, q.trim()]); setQ(''); }} />`}
         ${!performers ? html`<${Spinner} />` : pList.slice(0, 150).map((p) => html`<${Row} key=${p.id} label=${p.name} value=${p.count} check=${selP.has(p.id)} onClick=${() => toggle(selP, setSelP, p.id)} />`)}
-        ${performers && !performers.length && !q && html`<div class="row muted small">No people yet — type a name above to add one.</div>`}
+        ${performers && !performers.length && !q && html`<div class="row muted small">No people yet. Type a name above to add one.</div>`}
       </div>`}
     ${showT && html`
       <div class="list-head">Tags</div>

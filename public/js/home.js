@@ -2,11 +2,15 @@
 import { html, useState, useEffect, get, post, del, fmtAgo } from './lib.js';
 import { List, Row, NavBar, GBtn, Spinner, toast, toastErr, confirmBox } from './ui.js';
 import { usePane } from './ctx.js';
+import { goHttps } from './auth.js';
 
 export function securityIssues(r) {
   const out = [];
-  if (!r.connection?.thisRequestSecure) out.push({ level: 'warn', title: 'This page uses plain HTTP', text: `Your password and passcode cross the network readable. Open https://${location.host} instead (accept the certificate once).` });
-  if (!r.connection?.requireHttps) out.push({ level: 'warn', title: 'Plain HTTP is allowed', text: 'Turn on Require HTTPS below so nothing can sign in without encryption.', fix: 'https' });
+  // HTTPS handled in front of Stash (a reverse proxy or Tailscale address): the browser's side is encrypted, and Require
+  // HTTPS would block the proxy's plain connection, so neither suggestion applies
+  const proxied = location.protocol === 'https:' && !r.connection?.thisRequestSecure;
+  if (!proxied && !r.connection?.thisRequestSecure) out.push({ level: 'warn', title: 'This page uses plain HTTP', text: `Your password and passcode cross the network readable. Open https://${location.host} instead (accept the certificate once).`, fix: 'gohttps' });
+  if (!proxied && !r.connection?.requireHttps) out.push({ level: 'warn', title: 'Plain HTTP is allowed', text: 'Turn on Require HTTPS below so nothing can sign in without encryption.', fix: 'https' });
   if (r.encryption?.plain > 0) out.push({ level: 'bad', title: `${r.encryption.plain} files stored readable`, text: 'Turn on Encryption at Rest in Settings so files the server stores itself are encrypted too.' });
   else if (!r.encryption?.enabled) out.push({ level: 'warn', title: 'Server encryption is off', text: 'Files the server saves itself (imports, Send to Server) are stored readable. Turn it on in Settings → Encryption at Rest.' });
   if ((r.auth?.pinLength || 0) < 6) out.push({ level: 'warn', title: `${r.auth?.pinLength}-digit passcode`, text: 'Use 6 digits (Settings → Security → Change Passcode).' });
@@ -26,8 +30,9 @@ export function SecurityView({ active }) {
   useEffect(() => { if (active) load(); }, [active]);
   const fix = async (what) => {
     try {
+      if (what === 'gohttps') { goHttps(); return; }
       if (what === 'https') {
-        if (!location.protocol.startsWith('https')) { toast(`Open https://${location.host} first, then turn this on`, 'err', 5000); return; }
+        if (!location.protocol.startsWith('https')) { goHttps(); return; }
         if (!(await confirmBox('Require HTTPS?', 'Plain http:// stops working for every device. The Stash app already uses HTTPS.', 'Require HTTPS'))) return;
         await post('security/settings', { requireHttps: true });
       }

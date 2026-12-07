@@ -56,6 +56,12 @@ securityRouter.get('/report', ah(async (req, res) => {
   });
 }));
 
+/** how this browser reaches the server: used by the "Secure This Browser" step after setup */
+securityRouter.get('/connection', (req, res) => {
+  if (req.vault !== 'main') throw new HttpError(404, 'Not found');
+  res.json({ secure: !!req.socket.encrypted, https: !!certFingerprint(), fingerprint: certFingerprint(), requireHttps: !!getSetting('security.requireHttps') });
+});
+
 /** turn "require HTTPS" on/off — only over HTTPS, so you can't lock yourself out */
 securityRouter.post('/settings', (req, res) => {
   if (req.vault !== 'main') throw new HttpError(404, 'Not found');

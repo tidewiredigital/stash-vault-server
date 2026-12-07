@@ -3,17 +3,19 @@
 //  PUT  /api/sync/upload?name=…     → raw file body; X-Stash-Meta header (JSON) → { id, duplicate }
 //  POST /api/sync/apply { items }   → make server metadata match the phone (favorite, caption, trash, albums, performers, tags)
 //  POST /api/sync/remove { ids }    → items deleted for good on the phone
+//  /api/sync/notes…                 → Secure Notes, end-to-end encrypted (2.17.0): see below
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { db, now, getSetting, setSetting } from '../db.js';
-import { ah, bad, randomId } from '../util.js';
-import { DIRS } from '../config.js';
+import { ah, bad, randomId, safeName } from '../util.js';
+import { DIRS, MEDIA_DIR } from '../config.js';
 import { importMany } from '../importer.js';
 import { purgeMedia, withLive } from './media.js';
 import { originalPath, thumbPath, copyPath, newItemLocation, withItem } from '../storage.js';
 import { emit } from '../events.js';
-import { verifySecret } from '../auth.js';
+import { checkPassword } from '../auth.js';
+import { saneDuration } from '../mediatools.js';
 
 export const syncRouter = express.Router();
 
@@ -38,10 +40,24 @@ syncRouter.get('/export', (req, res) => {
 const readMeta = (req) => {
   try { return JSON.parse(decodeURIComponent(String(req.headers['x-stash-meta'] || '%7B%7D'))); } catch { throw bad('Bad metadata'); }
 };
-const saveBody = (req, file) => new Promise((resolve, reject) => {
-  const out = fs.createWriteStream(file);
-  req.pipe(out); out.on('finish', resolve); out.on('error', reject); req.on('error', reject);
-});
+// a file from the app: up to 100 GB, and never into the last 2 GB of free space (a never-ending upload used to fill the disk)
+const MAX_UPLOAD = 100 * 1024 ** 3;
+const KEEP_FREE = 2 * 1024 ** 3;
+const saveBody = async (req, file) => {
+  let room = MAX_UPLOAD;
+  try { const st = await fs.promises.statfs(path.dirname(file)); room = Math.min(room, st.bavail * st.bsize - KEEP_FREE); } catch { /* unknown */ }
+  const declared = Number(req.headers['content-length']);
+  if (room <= 0 || declared > room) { req.resume(); throw bad('Your server doesn\'t have enough free space for this file'); }
+  await new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(file);
+    let n = 0;
+    req.on('data', (d) => {
+      n += d.length;
+      if (n > room) { req.unpipe(out); out.destroy(); req.destroy(); reject(bad('Your server doesn\'t have enough free space for this file')); }
+    });
+    req.pipe(out); out.on('finish', resolve); out.on('error', reject); req.on('error', reject);
+  });
+};
 const KINDS = new Set(['image', 'video', 'gif', 'live']);
 const isSealed = async (file) => {
   const fh = await fs.promises.open(file, 'r');
@@ -55,16 +71,18 @@ syncRouter.get('/key', (req, res) => {
   const k = getSetting(`e2e.key.${req.vault}`);
   res.json(k || {});
 });
-syncRouter.put('/key', (req, res) => {
+syncRouter.put('/key', ah(async (req, res) => {
   const { wrapped, keyId } = req.body || {};
   if (!/^[A-Za-z0-9+/=]{40,200}$/.test(String(wrapped || '')) || !/^[a-f0-9]{16}$/.test(String(keyId || ''))) throw bad('Bad key');
   const cur = getSetting(`e2e.key.${req.vault}`);
   if (cur && cur.keyId !== keyId && db.prepare('SELECT COUNT(*) c FROM media WHERE vault = ? AND encrypted = 2').get(req.vault).c > 0) {
-    if (!req.body.replace || !verifySecret(String(req.body.password || ''), getSetting('auth.passwordHash'))) throw bad('This server already has backups made with a different key');
+    if (!req.body.replace || !(await checkPassword(req, String(req.body.password || '')))) throw bad('This server already has backups made with a different key');
   }
+  // notes sealed with the old key could never be opened again
+  if (cur && cur.keyId !== keyId) await fs.promises.rm(notesDir(req.vault), { recursive: true, force: true }).catch(() => {});
   setSetting(`e2e.key.${req.vault}`, { wrapped, keyId, at: now() });
   res.json({ ok: true });
-});
+}));
 
 async function receiveSealed(req) {
   const dir = path.join(DIRS.uploads, `app-${randomId(8)}`);
@@ -96,12 +114,20 @@ async function uploadSealed(req, res) {
     await place(file, originalPath(m));
     const row = {
       vault: v, uid, filename: path.basename(String(meta.filename || `item.${ext}`)).slice(0, 255), ext, kind, mime: String(meta.mime || 'application/octet-stream').slice(0, 100),
-      size: Number(meta.size) || 0, width: Number(meta.width) || 0, height: Number(meta.height) || 0, duration: Number(meta.duration) || null,
+      size: Number(meta.size) || 0, width: Number(meta.width) || 0, height: Number(meta.height) || 0, duration: saneDuration(meta.duration) || null,
       sha256: sha, added_at: now(), taken_at: Math.round(Number(meta.taken_at) || now()), encrypted: 2, playable: 1, location: m.location,
-      source: meta.source === 'browser' ? 'browser' : 'app', source_url: meta.source_url || null, source_name: meta.source_name || null, meta: '{}',
+      source: meta.source === 'browser' ? 'browser' : 'app',
+      source_url: meta.source_url ? String(meta.source_url).slice(0, 4096) : null, source_name: meta.source_name ? String(meta.source_name).slice(0, 255) : null, meta: '{}',
     };
     const cols = Object.keys(row);
-    const id = Number(db.prepare(`INSERT INTO media (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => row[c])).lastInsertRowid);
+    let id;
+    try {
+      id = Number(db.prepare(`INSERT INTO media (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => row[c])).lastInsertRowid);
+    } catch (e) {
+      // the file is already in place: without its row nothing would ever remove it
+      await fs.promises.unlink(originalPath(m)).catch(() => {});
+      throw e;
+    }
     emit(v, 'media');
     res.json({ id, duplicate: false });
   } finally {
@@ -152,15 +178,12 @@ syncRouter.put('/reseal/:id', ah(async (req, res) => {
 syncRouter.put('/upload', ah(async (req, res) => {
   if (req.headers['x-stash-e2e'] === '1') return uploadSealed(req, res);
   const meta = readMeta(req);
-  const name = path.basename(String(req.query.name || meta.filename || 'upload.bin'));
+  const name = safeName(path.basename(String(req.query.name || meta.filename || 'upload.bin')), 200);
   const dir = path.join(DIRS.uploads, `app-${randomId(8)}`);
   await fs.promises.mkdir(dir, { recursive: true });
   const file = path.join(dir, name);
   try {
-    await new Promise((resolve, reject) => {
-      const out = fs.createWriteStream(file);
-      req.pipe(out); out.on('finish', resolve); out.on('error', reject); req.on('error', reject);
-    });
+    await saveBody(req, file);
     const r = await importMany([{ path: file, name, mode: 'move', mtime: meta.taken_at || null }], {
       vault: req.vault, dest: {}, mode: 'move', source: meta.source === 'browser' ? 'browser' : 'app', sourceUrl: meta.source_url || '', sourceName: meta.source_name || '',
     });
@@ -193,17 +216,18 @@ syncRouter.post('/apply', (req, res) => {
       const m = db.prepare('SELECT id FROM media WHERE id = ? AND vault = ?').get(Number(it.id), v);
       if (!m) continue;
       db.prepare('UPDATE media SET favorite = ?, caption = ?, filename = COALESCE(?, filename), deleted_at = ? WHERE id = ?')
-        .run(it.favorite ? 1 : 0, it.caption ?? null, it.filename || null, it.deleted_at ? Number(it.deleted_at) : null, m.id);
+        .run(it.favorite ? 1 : 0, it.caption == null ? null : String(it.caption).slice(0, 5000), it.filename ? safeName(it.filename, 200) : null,
+          it.deleted_at ? Number(it.deleted_at) : null, m.id);
       if (Array.isArray(it.albums)) {
         db.prepare('DELETE FROM album_media WHERE media_id = ? AND album_id IN (SELECT id FROM albums WHERE vault = ?)').run(m.id, v);
         for (const p of it.albums) {
-          const parts = (Array.isArray(p) ? p : String(p).split(' / ')).map((x) => String(x).trim()).filter(Boolean);
+          const parts = (Array.isArray(p) ? p : String(p).split(' / ')).map((x) => String(x).trim().slice(0, 200)).filter(Boolean).slice(0, 10);
           if (parts.length) db.prepare('INSERT OR IGNORE INTO album_media (album_id, media_id, added_at) VALUES (?,?,?)').run(albumByPath(v, parts), m.id, now());
         }
       }
       if (Array.isArray(it.performers)) {
         db.prepare('DELETE FROM media_performers WHERE media_id = ?').run(m.id);
-        for (const name of it.performers.map((x) => String(x).trim()).filter(Boolean)) {
+        for (const name of it.performers.slice(0, 200).map((x) => String(x).trim().slice(0, 200)).filter(Boolean)) {
           const ex = db.prepare('SELECT id FROM performers WHERE vault = ? AND name = ? COLLATE NOCASE').get(v, name);
           const pid = ex ? ex.id : Number(db.prepare('INSERT INTO performers (vault, name, created_at) VALUES (?,?,?)').run(v, name, now()).lastInsertRowid);
           db.prepare('INSERT OR IGNORE INTO media_performers (media_id, performer_id) VALUES (?,?)').run(m.id, pid);
@@ -211,7 +235,7 @@ syncRouter.post('/apply', (req, res) => {
       }
       if (Array.isArray(it.tags)) {
         db.prepare('DELETE FROM media_tags WHERE media_id = ?').run(m.id);
-        for (const name of it.tags.map((x) => String(x).trim()).filter(Boolean)) {
+        for (const name of it.tags.slice(0, 200).map((x) => String(x).trim().slice(0, 200)).filter(Boolean)) {
           db.prepare('INSERT OR IGNORE INTO tags (vault, name) VALUES (?,?)').run(v, name);
           const t = db.prepare('SELECT id FROM tags WHERE vault = ? AND name = ?').get(v, name);
           db.prepare('INSERT OR IGNORE INTO media_tags (media_id, tag_id) VALUES (?,?)').run(m.id, t.id);
@@ -228,4 +252,79 @@ syncRouter.post('/remove', ah(async (req, res) => {
   const own = ids.length ? db.prepare(`SELECT id FROM media WHERE vault = ? AND id IN (${ids.map(() => '?').join(',')})`).all(req.vault, ...ids).map((r) => r.id) : [];
   await purgeMedia(withLive(own)); // a live photo's hidden video goes with it
   res.json({ ok: true, removed: own.length });
+}));
+
+// ---------- Secure Notes (2.17.0) ----------
+// The phone keeps its notes in one encrypted index (text, folders, which notes were deleted) plus one encrypted file
+// per picture, video, scan or drawing. All of it is sealed with the backup key on the phone: the server only stores
+// the bytes and can't read any of it. Only accepted once this vault has an end-to-end backup key.
+//  GET    /api/sync/notes              → { index: { size, at } | null, files: [names] }
+//  GET    /api/sync/notes/index        → the sealed index
+//  PUT    /api/sync/notes/index        → replace the sealed index
+//  GET    /api/sync/notes/files/:name  → one sealed attachment
+//  PUT    /api/sync/notes/files/:name  → store one sealed attachment
+//  POST   /api/sync/notes/prune { keep } → remove the attachments no note uses any more
+const NOTE_FILE = /^[a-z0-9]{8,64}(-t)?\.enc$/;
+function notesDir(vault) {
+  if (!/^[a-z0-9_-]{1,40}$/i.test(String(vault))) throw bad('Bad vault');
+  return path.join(MEDIA_DIR, 'notes', vault);
+}
+const noteFile = (req) => {
+  const name = String(req.params.name || '');
+  if (!NOTE_FILE.test(name)) throw bad('Bad file name');
+  return path.join(notesDir(req.vault), 'files', name);
+};
+const needKey = (req) => { if (!getSetting(`e2e.key.${req.vault}`)) throw bad('This server has no end-to-end backup key yet'); };
+// a sealed body to a temporary file, then moved into place in one step (a half-sent upload never replaces a good copy)
+async function storeSealed(req, dest, max) {
+  const declared = Number(req.headers['content-length']);
+  if (declared > max) { req.resume(); throw bad('Too big'); }
+  const { dir, file } = await receiveSealed(req);
+  try {
+    if ((await fs.promises.stat(file)).size > max) throw bad('Too big');
+    await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+    await place(file, dest);
+  } finally { fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {}); }
+}
+
+syncRouter.get('/notes', ah(async (req, res) => {
+  const dir = notesDir(req.vault);
+  let index = null;
+  try { const st = await fs.promises.stat(path.join(dir, 'index.enc')); index = { size: st.size, at: st.mtimeMs }; } catch { /* none yet */ }
+  let files = [];
+  try { files = (await fs.promises.readdir(path.join(dir, 'files'))).filter((n) => NOTE_FILE.test(n)); } catch { /* none yet */ }
+  res.json({ index, files });
+}));
+syncRouter.get('/notes/index', ah(async (req, res) => {
+  const f = path.join(notesDir(req.vault), 'index.enc');
+  if (!fs.existsSync(f)) return res.status(404).json({ error: 'No notes backed up yet' });
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(f);
+}));
+syncRouter.put('/notes/index', ah(async (req, res) => {
+  needKey(req);
+  await storeSealed(req, path.join(notesDir(req.vault), 'index.enc'), 256 * 1024 ** 2);
+  res.json({ ok: true });
+}));
+syncRouter.get('/notes/files/:name', ah(async (req, res) => {
+  const f = noteFile(req);
+  if (!fs.existsSync(f)) return res.status(404).json({ error: 'Not found' });
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(f);
+}));
+syncRouter.put('/notes/files/:name', ah(async (req, res) => {
+  needKey(req);
+  await storeSealed(req, noteFile(req), MAX_UPLOAD);
+  res.json({ ok: true });
+}));
+syncRouter.post('/notes/prune', ah(async (req, res) => {
+  const keep = req.body?.keep;
+  if (!Array.isArray(keep)) throw bad('keep must be a list');
+  const want = new Set(keep.map(String).filter((n) => NOTE_FILE.test(n)));
+  const dir = path.join(notesDir(req.vault), 'files');
+  let removed = 0;
+  for (const n of await fs.promises.readdir(dir).catch(() => [])) {
+    if (NOTE_FILE.test(n) && !want.has(n)) { await fs.promises.unlink(path.join(dir, n)).catch(() => {}); removed++; }
+  }
+  res.json({ removed });
 }));

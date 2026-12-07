@@ -97,7 +97,7 @@ export function LockScreen() {
     }
   };
   const signOut = async () => {
-    if (!await confirmBox('Sign Out?', 'You will need your username and password to sign back in.', 'Sign Out', true)) return;
+    if (!await confirmBox('Sign Out?', 'You\'ll need your username and password to sign back in.', 'Sign Out', true)) return;
     await post('/api/auth/logout').catch(() => {});
     await refreshAuth();
   };
@@ -147,7 +147,7 @@ export function SetupScreen() {
     try {
       await post('/api/auth/setup', { username: d.username, password: d.password, pin: d.pin, decoyPin: d.decoyPin || undefined, appName: d.appName, appIcon: d.appIcon });
       toast('All set', 'ok');
-      await refreshAuth();
+      setStep('https');
     } catch (e) { toastErr(e); setStep('account'); } finally { setBusy(false); }
   };
 
@@ -172,10 +172,11 @@ export function SetupScreen() {
   }
 
   return html`<div class="auth">
+    ${step === 'https' && html`<${SecureBrowser} onDone=${refreshAuth} />`}
     ${step === 'welcome' && html`
       <img class="appicon" src="/apple-touch-icon.png" alt="" />
       <h1>Welcome</h1>
-      <p class="lead">Your private photo and video vault. Let's create your account, passcode, and how the app looks on your Home Screen.</p>
+      <p class="lead">Your private photo and video vault. First, set up your account, a passcode, and how the app looks on your Home Screen.</p>
       <div class="form"><button class="big-btn" onClick=${() => setStep('account')}>Continue</button></div>`}
     ${step === 'account' && html`
       <h1>Create Account</h1>
@@ -205,4 +206,59 @@ export function SetupScreen() {
         <button class="big-btn" disabled=${busy} onClick=${() => finish(data)}>${busy ? 'Setting Up…' : 'Finish'}</button>
       </div>`}
   </div>`;
+}
+
+// ---------- secure this browser ----------
+// The iPhone app always uses HTTPS (it pins the server's own certificate). A browser starts on plain http://, because
+// the certificate is one the server made itself and browsers warn about it once. Shown as the last setup step and
+// from Devices & Security: step 1 (on http://) moves this browser to https:// on the same address, step 2 (on https://)
+// turns on Require HTTPS. The server refuses Require HTTPS over plain HTTP, so this can't lock anyone out.
+// (function declarations, not consts: main.js and auth.js import each other, so a const could be read before it's set)
+export function isSecureStep() { return location.hash === '#secure-browser'; }
+export function goHttps() { location.href = `https://${location.host}${location.pathname}#secure-browser`; }
+const fp = (hex) => (hex || '').toUpperCase().match(/../g)?.slice(0, 8).join(':') || '';
+
+export function SecureBrowser({ onDone }) {
+  const [c, setC] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const pageHttps = location.protocol === 'https:';
+  useEffect(() => { get('security/connection').then(setC).catch(() => onDone()); }, []);
+  // nothing to do here: no certificate, or HTTPS is handled in front of Stash (a reverse proxy or Tailscale address)
+  const skip = c && (!c.https || (pageHttps && !c.secure));
+  useEffect(() => { if (skip) onDone(); }, [skip]);
+  if (!c || skip) return null;
+
+  const require = async () => {
+    setBusy(true);
+    try { await post('security/settings', { requireHttps: true }); toast('Require HTTPS is on', 'ok'); onDone(); }
+    catch (e) { toastErr(e); setBusy(false); }
+  };
+  const later = html`<button class="big-btn sec" onClick=${() => onDone()}>Not Now</button>`;
+  const print = html`<div class="certprint"><span>Server certificate (SHA-256)</span><b class="mono">${fp(c.fingerprint)}…</b></div>`;
+
+  if (!pageHttps) return html`
+    <h1>Secure This Browser</h1>
+    <p class="lead">The Stash app on your iPhone always encrypts. This browser is using plain http://, so your password and passcode cross your network readable. Switch it to HTTPS.</p>
+    <div class="form">
+      ${print}
+      <p class="note">Your browser will warn that the connection isn't private. That's expected: the server made its own certificate. If it matches the one above (SHA-256), choose Show Details or Advanced, then continue to the website.</p>
+      <button class="big-btn" onClick=${goHttps}>Switch to HTTPS</button>
+      ${later}
+      <p class="note">Reach Stash through a reverse proxy or a Tailscale address? Skip this: they already use HTTPS.</p>
+    </div>`;
+
+  if (c.requireHttps) return html`
+    <h1>This Browser Is Secure</h1>
+    <p class="lead">This browser uses HTTPS, and the server only accepts encrypted connections.</p>
+    <div class="form"><button class="big-btn" onClick=${() => onDone()}>Continue</button></div>`;
+
+  return html`
+    <h1>Require HTTPS</h1>
+    <p class="lead">This browser now uses HTTPS. Turn on Require HTTPS so no device can sign in over plain http://. Browsers that open the old address are moved to HTTPS automatically, and the Stash app already uses it.</p>
+    <div class="form">
+      ${print}
+      <button class="big-btn" disabled=${busy} onClick=${require}>${busy ? 'Turning On…' : 'Require HTTPS'}</button>
+      ${later}
+      <p class="note">You can turn it off later in Settings, Devices & Security.</p>
+    </div>`;
 }

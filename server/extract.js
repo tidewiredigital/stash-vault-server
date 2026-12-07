@@ -29,7 +29,7 @@ const PER_JOB = 4;
 const MAX_CANDIDATES = 1000;
 const PAGE_MAX = 10 * 1024 * 1024;
 const PLAYLIST_MAX = 5 * 1024 * 1024;
-const SEGMENT_MAX = 100 * 1024 * 1024;
+const SEGMENT_MAX = 50 * 1024 * 1024;
 const DEFAULT_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
 // 'picked': exactly the items you chose in the app's review list (the page isn't searched again)
 export const GRABS = new Set(['all', 'images', 'videos', 'picked']);
@@ -88,7 +88,11 @@ export function deleteJob(vault, id) {
 
 /** after a restart: unfinished jobs run again (their cookies are gone by then) */
 export function resumeExtractJobs() {
-  db.prepare("UPDATE extract_jobs SET status = 'queued' WHERE status IN ('running','queued')").run();
+  // a job that was running when the server stopped starts again, but not for ever: one that was cut off twice may be
+  // what stops the server (a page built to make it crash), so it ends there instead of crashing it after every start
+  db.prepare(`UPDATE extract_jobs SET status = 'failed', errors = ? WHERE status = 'running' AND restarts >= 2`)
+    .run(JSON.stringify(['Stopped: the server restarted twice while this was running']));
+  db.prepare("UPDATE extract_jobs SET status = 'queued', restarts = restarts + 1 WHERE status = 'running'").run();
   schedule();
 }
 setInterval(() => schedule(), 15_000).unref();
@@ -130,12 +134,32 @@ function addError(job, msg) {
 
 // ---------- guarded fetching ----------
 const sameSite = (a, b) => siteOf(a) === siteOf(b);
-/** rough registrable domain: last two labels, three for things like example.co.uk */
+/** rough registrable domain: last two labels, three for things like example.co.uk (es.site.com and de.site.com are both site.com) */
+const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go', 'gob', 'mil', 'nic']);
 export function siteOf(host) {
-  const p = String(host || '').toLowerCase().replace(/\.$/, '').split('.');
+  const p = String(host || '').toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '').split('.');
   if (p.length <= 2 || /^\d+$/.test(p[p.length - 1])) return p.join('.');
-  const n = p[p.length - 1].length === 2 && p[p.length - 2].length <= 3 ? 3 : 2;
+  const n = p[p.length - 1].length === 2 && SECOND_LEVEL.has(p[p.length - 2]) ? 3 : 2;
   return p.slice(-n).join('.');
+}
+
+/** older versions tagged with the full host (source:es.site.com): merge those into source:site.com. Safe to run every start. */
+export function mergeSourceTags() {
+  const tags = db.prepare("SELECT id, vault, name FROM tags WHERE name LIKE 'source:%'").all();
+  let merged = 0;
+  db.transaction(() => {
+    for (const t of tags) {
+      const host = t.name.slice(7), want = `source:${siteOf(host)}`;
+      if (!host || want === t.name) continue;
+      db.prepare('INSERT OR IGNORE INTO tags (vault, name) VALUES (?,?)').run(t.vault, want);
+      const to = db.prepare('SELECT id FROM tags WHERE vault = ? AND name = ?').get(t.vault, want).id;
+      db.prepare('INSERT OR IGNORE INTO media_tags (media_id, tag_id) SELECT media_id, ? FROM media_tags WHERE tag_id = ?').run(to, t.id);
+      db.prepare('DELETE FROM media_tags WHERE tag_id = ?').run(t.id);
+      db.prepare('DELETE FROM tags WHERE id = ?').run(t.id);
+      merged++;
+    }
+  })();
+  return merged;
 }
 const domainMatch = (host, domain) => { const d = String(domain || '').toLowerCase().replace(/^\./, ''); return !!d && (host === d || host.endsWith(`.${d}`)); };
 
@@ -338,7 +362,7 @@ export function parsePage(html, pageUrl) {
     if (k) add(h, k);
   });
   // stream addresses inside inline player configs
-  for (const m of String(html).replace(/\\\//g, '/').matchAll(/https?:\/\/[^\s"'<>\\]+?\.m3u8(?:\?[^\s"'<>\\]*)?/gi)) add(m[0], 'stream');
+  for (const u of findM3u8(html)) add(u, 'stream');
   const title = ($('meta[property="og:title"]').attr('content') || $('title').first().text() || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   return { title, media: out };
 }
@@ -464,8 +488,10 @@ async function downloadHls(job, text, playlistUrl, outBase, ctx, maxBytes) {
   }
   const out = `${outBase}.mp4`;
   // local files only: a stream whose segments are really a playlist must not make ffmpeg fetch addresses itself
-  const args = ['-v', 'error', '-y', '-protocol_whitelist', 'file,pipe', '-i', video.file];
-  if (audio) args.push('-protocol_whitelist', 'file,pipe', '-i', audio.file, '-map', '0:v?', '-map', '1:a?');
+  // and the bytes are read as the kind of video they're meant to be (never guessed: a guess could take them for a playlist)
+  const fmt = (x) => (x.fmp4 ? 'mp4' : 'mpegts');
+  const args = ['-v', 'error', '-y', '-protocol_whitelist', 'file,pipe', '-f', fmt(video), '-i', video.file];
+  if (audio) args.push('-protocol_whitelist', 'file,pipe', '-f', fmt(audio), '-i', audio.file, '-map', '0:v?', '-map', '1:a?');
   args.push('-c', 'copy');
   if (!video.fmp4 || (audio && !audio.fmp4)) args.push('-bsf:a', 'aac_adtstoasc');
   args.push('-movflags', '+faststart', out);
@@ -486,7 +512,7 @@ async function filterReason(file, kind, minimums = true) {
     const min = minimums ? Number(getSetting('extract.minImage')) || 0 : 0;
     if (!min) return null;
     try {
-      const m = await sharp(file, { animated: false, limitInputPixels: 400_000_000 }).metadata();
+      const m = await sharp(file, { animated: false, limitInputPixels: 268_402_689 }).metadata();
       if (m.width && m.height && Math.min(m.width, m.height) < min) return 'small';
     } catch { /* a format sharp can't read (HEIC…) is left to the importer */ }
     return null;
@@ -565,7 +591,7 @@ async function runJob(job, signal) {
     }
 
     // 3. download, filter, import
-    const dest = resolveDest(job.vault, { albumIds: job.albumId ? [job.albumId] : [], newAlbumName: job.newAlbum, tags: [`source:${host}`] });
+    const dest = resolveDest(job.vault, { albumIds: job.albumId ? [job.albumId] : [], newAlbumName: job.newAlbum, tags: [`source:${siteOf(host)}`] });
     let done = 0;
     Object.assign(job.live, { phase: 'downloading', total: list.length });
     const progress = () => { job.live.done = done; act.update({ progress: done / list.length, detail: `${done} / ${list.length}` }); };
@@ -620,4 +646,27 @@ async function runJob(job, signal) {
 
 function shortName(u) {
   try { const x = new URL(u); const b = decodeURIComponent(path.basename(x.pathname)) || x.hostname; return b.slice(0, 60); } catch { return 'item'; }
+}
+
+/** stream addresses (…​.m3u8) inside a page's text, found in one pass (a regular expression here could be made to run
+ * for hours by a page built for it, and the whole server waits while one runs) */
+export function findM3u8(html, max = 200) {
+  const s = String(html).replace(/\\\//g, '/');
+  const low = s.toLowerCase();
+  const stop = (c) => c === undefined || c === '"' || c === "'" || c === '<' || c === '>' || c === '\\' || /\s/.test(c);
+  const out = [];
+  let i = 0; let floor = 0; let looked = 0;
+  while (out.length < max && looked < 5000 && (i = low.indexOf('.m3u8', i)) !== -1) {
+    looked++;
+    let st = i;
+    const lim = Math.max(floor, i - 2048);
+    while (st > lim && !stop(s[st - 1])) st--;
+    const run = low.slice(st, i);
+    const h = Math.min(...['https://', 'http://'].map((p) => { const x = run.indexOf(p); return x < 0 ? Infinity : x; }));
+    let e = i + 5;
+    if (s[e] === '?') { e++; while (e < s.length && e - i < 4096 && !stop(s[e])) e++; }
+    if (h !== Infinity && st + h + 7 < i) out.push(s.slice(st + h, e));
+    floor = e; i = e;
+  }
+  return out;
 }

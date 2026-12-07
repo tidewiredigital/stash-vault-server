@@ -58,7 +58,8 @@ async function uploadOne({ f, dest }) {
       if (f.size === 0) break;
     }
     const r = await post(`upload/${init.id}/complete`, { dest });
-    upd((u) => ({ ...u, done: u.done + 1, dup: u.dup + (r.duplicates || 0), quar: (u.quar || 0) + (r.quarantined?.length || 0), failed: u.failed + (r.failed || 0), errors: [...u.errors, ...(r.errors || [])] }));
+    // counted from what the server says it imported (a zip holds many items)
+    upd((u) => ({ ...u, done: u.done + 1, imported: (u.imported || 0) + (r.imported || 0), dup: u.dup + (r.duplicates || 0), quar: (u.quar || 0) + (r.quarantined?.length || 0), failed: u.failed + (r.failed || 0), errors: [...u.errors, ...(r.errors || [])] }));
     changed();
   } catch (e) {
     upd((u) => ({ ...u, done: u.done + 1, failed: u.failed + 1, errors: [...u.errors, `${f.name}: ${e.message}`] }));
@@ -68,8 +69,8 @@ async function uploadOne({ f, dest }) {
 function finishIfDone() {
   const u = app.get().uploads;
   if (!u || u.done < u.total || running || queue.length) return;
-  const ok = u.total - u.failed;
-  toast(u.failed ? `${ok} imported, ${u.failed} failed${u.errors[0] ? ` — ${u.errors[0]}` : ''}` : `Imported ${ok} item${ok === 1 ? '' : 's'}${u.dup ? ` (${u.dup} already in library)` : ''}`, u.failed ? 'err' : 'ok', 5000);
+  const ok = u.imported || 0;
+  toast(u.failed ? `${ok} imported, ${u.failed} failed${u.errors[0] ? ` (${u.errors[0]})` : ''}` : `Imported ${ok} item${ok === 1 ? '' : 's'}${u.dup ? ` (${u.dup} already in library)` : ''}`, u.failed ? 'err' : 'ok', 5000);
   if (u.quar) toast(`${u.quar} program/script file${u.quar > 1 ? 's were' : ' was'} blocked and quarantined (Settings → Quarantine)`, 'err', 6000);
   bus.emit('media-changed'); bus.emit('collections-changed');
   setTimeout(() => { if (app.get().uploads?.done === app.get().uploads?.total) app.set({ uploads: null }); }, 1500);

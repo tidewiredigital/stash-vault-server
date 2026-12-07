@@ -138,8 +138,11 @@ function ffmpegProgress(args, duration, onProgress) {
 const jobs = new Map(); // key -> job
 const workingMode = new Map(); // mediaId -> mode index
 
+export const MAX_DURATION = 48 * 3600;
 export function hlsPlaylist(m) {
-  const dur = Math.max(0.1, m.duration || 0);
+  // a file can claim any length: past two days it's treated as two days (a huge claim used to build a playlist so long
+  // the server ran out of memory)
+  const dur = Math.min(MAX_DURATION, Math.max(0.1, Number.isFinite(m.duration) ? m.duration : 0));
   const n = Math.ceil(dur / SEG);
   const lines = ['#EXTM3U', '#EXT-X-VERSION:3', `#EXT-X-TARGETDURATION:${SEG + 1}`, '#EXT-X-MEDIA-SEQUENCE:0', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXT-X-INDEPENDENT-SEGMENTS'];
   for (let i = 0; i < n; i++) {

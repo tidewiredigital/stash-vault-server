@@ -24,10 +24,18 @@ export async function shareItems(ids) {
 }
 
 export function downloadItems(ids) {
-  const a = document.createElement('a');
-  a.href = `/api/download?ids=${ids.join(',')}`;
-  a.download = '';
-  document.body.appendChild(a); a.click(); a.remove();
+  if (ids.length > 300) {
+    // a long list goes in a form: as a web address it gets too long and the download quietly fails
+    const f = document.createElement('form');
+    f.method = 'POST'; f.action = '/api/download'; f.style.display = 'none';
+    const i = document.createElement('input'); i.type = 'hidden'; i.name = 'ids'; i.value = ids.join(','); f.appendChild(i);
+    document.body.appendChild(f); f.submit(); f.remove();
+  } else {
+    const a = document.createElement('a');
+    a.href = `/api/download?ids=${ids.join(',')}`;
+    a.download = '';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
   if (ids.length > 1) toast(`Downloading ${ids.length} items as a zip`, 'info');
 }
 
@@ -72,7 +80,7 @@ export async function deleteForever(ids) {
   try { await post('media/bulk', { ids, action: 'delete' }); changed(); return true; } catch (e) { toastErr(e); return false; }
 }
 export async function convertItems(ids) {
-  try { await post('media/bulk', { ids, action: 'convert' }); toast('Converting in the background — see Activity', 'ok'); } catch (e) { toastErr(e); }
+  try { await post('media/bulk', { ids, action: 'convert' }); toast('Converting in the background. See Activity.', 'ok'); } catch (e) { toastErr(e); }
 }
 export async function removeFromAlbum(albumId, ids) {
   try { await post(`albums/${albumId}/remove`, { ids }); changed(); } catch (e) { toastErr(e); }

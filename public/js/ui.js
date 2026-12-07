@@ -50,6 +50,10 @@ export function toast(text, kind = 'info', ms = 2600, icon) {
   setTimeout(() => toasts.set({ list: toasts.get().list.filter((x) => x.id !== id) }), ms);
 }
 export const toastErr = (e) => toast(e?.message || String(e), 'err', 4000);
+/** runs a menu or button action; if it fails (server error, offline), says so instead of failing silently */
+export function runAction(fn) {
+  try { const r = fn?.(); if (r && typeof r.catch === 'function') r.catch(toastErr); } catch (e) { toastErr(e); }
+}
 
 // ---------- alerts ----------
 export function alertBox({ title, message, buttons = [{ label: 'OK', value: true, style: 'primary' }], input, vertical }) {
@@ -102,7 +106,7 @@ function MenuView({ rect, items, title, close }) {
     ${title && html`<div class="mtitle">${title}</div>`}
     ${items.map((it, i) => (it.sep ? html`<hr key=${i} />` : it.title ? html`<div class="mtitle" key=${i}>${it.title}</div>` : html`
       <button key=${i} role=${it.checked !== undefined ? 'menuitemcheckbox' : 'menuitem'} aria-checked=${it.checked !== undefined ? !!it.checked : undefined} class=${cls(it.danger && 'danger', it.checked && 'on')} disabled=${it.disabled} style=${it.disabled ? 'opacity:.4' : ''}
-        onClick=${() => { close(); setTimeout(() => it.onClick?.(), 10); }}>
+        onClick=${() => { close(); setTimeout(() => runAction(it.onClick), 10); }}>
         ${it.checked !== undefined && html`<span class="chk">✓</span>`}
         <span style="flex:1;min-width:0">${it.label}${it.sub && html`<div class="small muted">${it.sub}</div>`}</span>
         ${it.icon && html`<${Icon} n=${it.icon} />`}

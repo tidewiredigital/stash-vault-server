@@ -28,6 +28,6 @@ fi
 
 export HOME=/tmp
 if [ "$(id -u)" = "0" ] && [ "$PUID" != "0" ]; then
-  exec setpriv --reuid="$PUID" --regid="$PGID" --groups="$PGID$EXTRA" --inh-caps=-all node /app/server/index.js
+  exec setpriv --reuid="$PUID" --regid="$PGID" --groups="$PGID$EXTRA" --inh-caps=-all --bounding-set=-all --no-new-privs node /app/server/index.js
 fi
 exec node /app/server/index.js

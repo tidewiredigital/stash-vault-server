@@ -5,7 +5,7 @@ import {
   generateAuthenticationOptions, verifyAuthenticationResponse,
 } from '@simplewebauthn/server';
 import { db, getSetting, setSetting, now } from './db.js';
-import { ah, bad, HttpError, randomId, sha256, clientIp } from './util.js';
+import { ah, bad, HttpError, randomId, sha256, clientIp, addrKey } from './util.js';
 import { loadKeyWithPassword, encryptionConfigured, keyLoaded, rewrapKey } from './storage.js';
 import { VERSION } from './config.js';
 
@@ -78,7 +78,9 @@ function createSession(req, res, vault = 'main', unlocked = true) {
 
 export function logBreakin(req, kind, detail = '') {
   db.prepare('INSERT INTO breakins (ts, ip, ua, kind, detail) VALUES (?,?,?,?,?)')
-    .run(now(), clientIp(req), String(req.headers['user-agent'] || '').slice(0, 300), kind, detail);
+    .run(now(), clientIp(req), String(req.headers['user-agent'] || '').slice(0, 300), kind, String(detail).slice(0, 200));
+  // the newest 1000 are kept: a flood of guesses can't grow the database without end
+  db.prepare('DELETE FROM breakins WHERE id NOT IN (SELECT id FROM breakins ORDER BY ts DESC LIMIT 1000)').run();
 }
 
 // ---------- middleware ----------
@@ -166,14 +168,45 @@ authRouter.post('/setup', ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- password guessing ----------
+// Every place that checks the password goes through one gate:
+// - an address (an IPv6 one counts per /64) that got it wrong 5 times waits, doubling up to 15 minutes, and is refused
+//   without its guess being checked at all (before, a blocked address only waited a second and the right password
+//   still worked, so sending many guesses at once kept going at full speed);
+// - one check at a time per address;
+// - once 20 wrong passwords came in within 15 minutes from anywhere, the whole server checks at most one password
+//   every 10 seconds, so many addresses together can't go fast either. The owner still gets in (it's a slow lane,
+//   not a wall), and devices already signed in aren't affected at all.
 const loginFails = new Map();
-// everyone together: no more than 20 wrong passwords per 15 minutes, whatever addresses they come from
-// (the right password always works, so a LAN host can't lock the owner out: past the limit, attempts are slowed and wrong ones refused)
+const inFlight = new Set();
 const globalFails = { n: 0, since: 0 };
+let slowLaneAt = 0;
 const globalLimited = () => {
   if (now() - globalFails.since > 15 * 60_000) { globalFails.n = 0; globalFails.since = now(); }
   return globalFails.n >= 20;
 };
+/** checks a password through the gate: true/false, or throws 429 when this guess may not be checked now */
+export async function checkPassword(req, password) {
+  const ip = addrKey(clientIp(req));
+  const f = loginFails.get(ip);
+  if (f && f.until > now()) throw new HttpError(429, `Too many attempts. Try again in ${Math.ceil((f.until - now()) / 1000)}s`, 'rate_limited');
+  if (inFlight.has(ip)) throw new HttpError(429, 'One try at a time', 'rate_limited');
+  if (globalLimited()) {
+    if (now() < slowLaneAt) throw new HttpError(429, 'Too many wrong passwords recently. Try again in a minute.', 'rate_limited');
+    slowLaneAt = now() + 10_000;
+  }
+  inFlight.add(ip);
+  let ok;
+  try { ok = await verifyAsync(password || '', getSetting('auth.passwordHash')); } finally { inFlight.delete(ip); }
+  if (ok) { loginFails.delete(ip); return true; }
+  const x = loginFails.get(ip) || { n: 0, until: 0, last: 0 };
+  x.n++; x.last = now();
+  if (x.n >= 5) x.until = now() + Math.min(15 * 60_000, 30_000 * 2 ** (x.n - 5));
+  loginFails.set(ip, x);
+  globalFails.n++;
+  if (loginFails.size > 10_000) for (const [k, v] of loginFails) if (v.until < now() && now() - v.last > 3600_000) loginFails.delete(k);
+  return false;
+}
 const scryptAsync = (secret, salt) => new Promise((ok, no) => crypto.scrypt(String(secret), salt, 32, { N: 1 << 14, r: 8, p: 1 }, (e, k) => (e ? no(e) : ok(k))));
 async function verifyAsync(secret, stored) {
   const [, salt, hash] = String(stored || 'scrypt$AAAA$AAAA').split('$');
@@ -182,28 +215,14 @@ async function verifyAsync(secret, stored) {
   return want.length === h.length && crypto.timingSafeEqual(h, want);
 }
 authRouter.post('/login', ah(async (req, res) => {
-  const ip = clientIp(req);
-  const f = loginFails.get(ip) || { n: 0, until: 0 };
-  const ipBlocked = f.until > now();
-  if (ipBlocked) await new Promise((r) => setTimeout(r, 1000));
-  const limited = globalLimited();
-  if (limited) await new Promise((r) => setTimeout(r, 1000));
   const { username, password } = req.body || {};
   // the password hash is always checked, so the time taken doesn't reveal whether the username was right
-  const passOk = await verifyAsync(password || '', getSetting('auth.passwordHash'));
+  const passOk = await checkPassword(req, password);
   const ok = passOk && String(username || '').trim().toLowerCase() === String(getSetting('auth.username') || '').toLowerCase();
-  // the right password always works (another device behind the same address can't lock you out); wrong ones are refused
-  // while the address is blocked, without counting toward the block again
-  if (!ok && ipBlocked) throw new HttpError(429, `Too many attempts. Try again in ${Math.ceil((f.until - now()) / 1000)}s`);
   if (!ok) {
-    f.n++; if (f.n >= 5) f.until = now() + Math.min(15 * 60_000, 30_000 * 2 ** (f.n - 5));
-    loginFails.set(ip, f);
-    globalFails.n++;
     if (db.prepare('SELECT COUNT(*) c FROM breakins WHERE ts > ?').get(now() - 3600_000).c < 200) logBreakin(req, 'password', `user "${String(username || '').slice(0, 40)}"`);
-    if (limited) throw new HttpError(429, 'Too many wrong passwords recently. Try again in a few minutes.');
     throw new HttpError(401, 'Incorrect username or password');
   }
-  loginFails.delete(ip);
   if (encryptionConfigured()) loadKeyWithPassword(password);
   // the password alone never opens a vault: the passcode decides which one (and the decoy stays a decoy)
   createSession(req, res, 'main', false);
@@ -211,12 +230,9 @@ authRouter.post('/login', ah(async (req, res) => {
 }));
 
 authRouter.post('/unlock-key', requireAuth, ah(async (req, res) => {
-  const limited = globalLimited();
-  if (limited) await new Promise((r) => setTimeout(r, 1000));
-  if (!verifySecret(req.body?.password || '', getSetting('auth.passwordHash'))) {
+  if (!(await checkPassword(req, req.body?.password))) {
     logBreakin(req, 'password', 'vault key unlock');
-    globalFails.n++;
-    throw limited ? new HttpError(429, 'Too many wrong passwords recently.') : new HttpError(401, 'Incorrect password');
+    throw new HttpError(401, 'Incorrect password');
   }
   loadKeyWithPassword(req.body.password);
   res.json({ ok: true });
@@ -242,19 +258,26 @@ authRouter.post('/lock', requireAuth, (req, res) => {
 authRouter.post('/ping', requireUnlocked, (req, res) => res.json({ ok: true, vault: req.session.vault }));
 
 function unlockSession(s, vault) {
-  db.prepare('UPDATE sessions SET unlocked = 1, vault = ?, failed_pins = 0, pin_block_until = 0, last_seen = ? WHERE id = ?').run(vault, now(), s.id);
+  // only the real passcode (or a passkey) clears the wrong-passcode count: if the decoy passcode cleared it, someone
+  // who was handed the decoy could guess the real one forever, a few at a time between decoy unlocks
+  if (vault === 'main') db.prepare('UPDATE sessions SET unlocked = 1, vault = ?, failed_pins = 0, pin_block_until = 0, last_seen = ? WHERE id = ?').run(vault, now(), s.id);
+  else db.prepare('UPDATE sessions SET unlocked = 1, vault = ?, last_seen = ? WHERE id = ?').run(vault, now(), s.id);
   touchCache.delete(s.id);
 }
 
 // wrong passcodes are counted for the whole server, not per sign-in: signing in again (with the password, which a
 // coercer may have been handed along with the decoy passcode) used to start the count over, so the passcode could be
 // guessed 10 at a time. Kept in settings, so a restart doesn't reset it either.
-const pinFails = () => getSetting('auth.pinFails') || { n: 0, until: 0 };
+// The count fades a day after the last wrong one, so the owner's occasional typos don't add up for ever.
+const pinFails = () => {
+  const f = getSetting('auth.pinFails') || { n: 0, until: 0 };
+  return f.last && now() - f.last > 24 * 3600_000 && (f.until || 0) < now() ? { n: 0, until: 0 } : f;
+};
 function pinFailed() {
   const f = pinFails();
   const n = f.n + 1;
   const until = n >= 5 ? now() + Math.min(60 * 60_000, 30_000 * 2 ** Math.min(n - 5, 7)) : 0;
-  setSetting('auth.pinFails', { n, until });
+  setSetting('auth.pinFails', { n, until, last: now() });
   return { n, until };
 }
 
@@ -269,7 +292,7 @@ authRouter.post('/unlock', requireAuth, ah(async (req, res) => {
   const isMain = verifySecret(pin, getSetting('auth.pinHash'));
   const isDecoy = verifySecret(pin, decoy || getSetting('auth.pinHash')) && !!decoy;
   if (isMain || isDecoy) {
-    setSetting('auth.pinFails', null);
+    if (isMain) setSetting('auth.pinFails', null);
     unlockSession(s, isMain ? 'main' : 'decoy');
     return res.json({ ok: true });
   }
@@ -289,7 +312,7 @@ authRouter.post('/unlock', requireAuth, ah(async (req, res) => {
 
 authRouter.post('/password', requireMain, ah(async (req, res) => {
   const { current, next } = req.body || {};
-  if (!verifySecret(current || '', getSetting('auth.passwordHash'))) throw bad('Current password is incorrect');
+  if (!(await checkPassword(req, current))) throw bad('Current password is incorrect');
   if (!next || String(next).length < 6) throw bad('New password must be at least 6 characters');
   // the library key is wrapped with the password: it has to be open to re-wrap it, or the new password couldn't open the library
   if (encryptionConfigured() && !keyLoaded() && !loadKeyWithPassword(current)) {
@@ -297,6 +320,8 @@ authRouter.post('/password', requireMain, ah(async (req, res) => {
   }
   rewrapKey(next);
   setSetting('auth.passwordHash', hashSecret(next));
+  // a new password signs out every other device (someone who had the old one doesn't stay in)
+  db.prepare('DELETE FROM sessions WHERE id != ?').run(req.session.id);
   res.json({ ok: true });
 }));
 
@@ -386,17 +411,19 @@ authRouter.post('/webauthn/auth-options', requireAuth, ah(async (req, res) => {
 authRouter.post('/webauthn/auth-verify', requireAuth, ah(async (req, res) => {
   const { origin, rpID } = rp(req);
   const r = req.body.response;
+  // a challenge is good for one try, whatever the outcome
+  const challenge = req.session.challenge;
+  db.prepare('UPDATE sessions SET challenge = NULL WHERE id = ?').run(req.session.id);
   const cred = db.prepare('SELECT * FROM credentials WHERE id = ?').get(r?.id);
   if (!cred) { logBreakin(req, 'biometric', 'unknown credential'); throw bad('Unknown credential'); }
+  if (!challenge) throw bad('Biometric verification failed');
   let v;
   try {
     v = await verifyAuthenticationResponse({
-      response: r, expectedChallenge: req.session.challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
+      response: r, expectedChallenge: challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
       credential: { id: cred.id, publicKey: new Uint8Array(cred.public_key), counter: cred.counter, transports: JSON.parse(cred.transports || '[]') },
     });
   } catch (e) { logBreakin(req, 'biometric', e.message); throw bad('Biometric verification failed'); }
-  // a challenge is good for one try, whatever the outcome
-  db.prepare('UPDATE sessions SET challenge = NULL WHERE id = ?').run(req.session.id);
   if (!v.verified) { logBreakin(req, 'biometric', 'not verified'); throw bad('Biometric verification failed'); }
   db.prepare('UPDATE credentials SET counter = ? WHERE id = ?').run(v.authenticationInfo.newCounter, cred.id);
   setSetting('auth.pinFails', null);

@@ -39,7 +39,7 @@ export async function dangerReason(file, name = path.basename(file)) {
   let head;
   try {
     const fh = await fs.promises.open(file, 'r');
-    try { head = Buffer.alloc(8); await fh.read(head, 0, 8, 0); } finally { await fh.close(); }
+    try { head = Buffer.alloc(4096); const r = await fh.read(head, 0, 4096, 0); head = head.subarray(0, r.bytesRead); } finally { await fh.close(); }
   } catch { return null; }
   const hex = head.toString('hex');
   if (hex.startsWith('4d5a')) return 'Windows program disguised as another file type';
@@ -47,7 +47,9 @@ export async function dangerReason(file, name = path.basename(file)) {
   if (/^(feedface|feedfacf|cefaedfe|cffaedfe|cafebabe)/.test(hex)) return 'macOS program disguised as another file type';
   if (head.toString('latin1', 0, 2) === '#!') return 'Script disguised as another file type';
   // a playlist posing as a video: ffmpeg would follow the files it lists (including ones on the server itself)
-  if (head.toString('latin1', 0, 7) === '#EXTM3U') return 'Playlist disguised as a video';
+  // (also behind a tag header or a byte-order mark, which ffmpeg skips when it looks at a file)
+  const text = head.toString('latin1');
+  if (text.includes('#EXTM3U') || /^\s*(\ufeff|ï»¿)?\s*ffconcat/i.test(text.replace(/^ID3[\s\S]{7}/, ''))) return 'Playlist disguised as a video';
   return null;
 }
 

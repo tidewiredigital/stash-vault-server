@@ -134,7 +134,9 @@ A share link lets someone without Stash see photos or videos you choose, until t
   1 MB chunks, each chunk bound to the link, the file and its position; the list of items (names like "Photo 1",
   types, sizes and the title you typed) is encrypted the same way. Photos are re-saved without their location and
   camera details. Videos are copied without their location and other personal metadata (Apple's "for sharing"
-  metadata filter; the picture and sound are copied as they are, not re-encoded). A video in a format that can't be
+  metadata filter; the picture and sound are copied as they are, not re-encoded). With Smooth Playback (the default), a video above 1080p or about 8 Mbps is instead
+  re-encoded on the device into a new 1080p H.264/AAC file (about 6 Mbps, standard colour), which carries no metadata
+  from the original at all; Original shares the file as described above. A video in a format that can't be
   rewritten this way (for example MKV or WebM) is refused instead of being shared with its metadata. The plain copy
   made for this exists only in the app's temporary folder and is deleted right after encryption.
 - **The server never has the key.** The link looks like `https://your-server/s/<id>#<key>`. The key is in the part
@@ -142,18 +144,36 @@ A share link lets someone without Stash see photos or videos you choose, until t
   can't open them. Link IDs are 128 random bits.
 - **Optional password.** With a password, the content key also depends on PBKDF2-HMAC-SHA256 of the password
   (600,000 iterations, random salt). The server stores only the salt and iteration count. The password is never
-  sent anywhere; a wrong password simply fails to decrypt in the viewer's browser.
+  sent anywhere; a wrong password fails to decrypt in the viewer's browser.
 - **Decryption in the browser.** The viewer page (`/s/<id>`) is a fixed page with a strict Content-Security-Policy
   (scripts and connections only to the same server, no framing, no external resources) and is not cached. It uses
-  the browser's built-in WebCrypto. Videos are decrypted into memory, so a single video is limited to 512 MB.
+  the browser's built-in WebCrypto. Since server 2.14, videos stream: a service worker (`/s/sw.js`, same origin)
+  fetches only the encrypted 1 MB chunks being played (HTTP range requests), checks and decrypts each one, and hands
+  the plain bytes to the video player; nothing is stored. The page gives the worker the content key as raw bytes in
+  memory (Safari can't pass a key object to a worker); it never leaves the browser. A single video can be up to 10 GB
+  and a link up to 20 GB. Browsers without service workers decrypt videos of up to 512 MB in memory instead.
+  A view's token stays valid while it's in use (so a long video can be watched to the end) and lapses after
+  20 minutes (links for anyone) or an hour unused, never later than the link's end.
   Browsers only offer WebCrypto on `https://` pages.
-- **Ending a link.** A link ends after 1 hour, 1 day, 7 days or 30 days, optionally after a number of views, or
+- **Ending a link.** A link ends after 15 minutes, 1 hour or 1 day (links for anyone), or 1 hour, 1 day, 7 days or 30 days (home-only links), optionally after a number of views, or
   when you turn it off in the app (allowed with or without Stash Pro). Each view is counted on the server atomically
   when the page opens the link; looking at a link's preview or its information doesn't use a view. When a link ends,
   the server answers "gone" (HTTP 410) and deletes its encrypted pieces: immediately when you turn it off, and within
   minutes after expiry (a clean-up runs every 5 minutes and whenever a link is made). A view that was already let in
   can finish loading for up to an hour. A small record (no content) is kept for up to a week so the app can show that
   the link ended, then deleted.
+- **Links for anyone and the share door (server 2.13+).** A link is either for your home network (it starts with the
+  address your device uses, and lasts up to 30 days) or for anyone (it lasts 15 minutes, 1 hour or 1 day). Links for
+  anyone open through the share door: a second web server inside the container that listens on the container's
+  loopback only and serves just the viewer page, its two files and `/api/s/` for links made for anyone; every other
+  path, every home-only link and every method other than GET/HEAD/POST answers "not found". A Cloudflare quick tunnel
+  (`cloudflared`, pinned version and checksum in the image) connects out to Cloudflare and gives the door a random
+  `https://….trycloudflare.com` address. The door and tunnel run only while a link for anyone is alive (or its last
+  view is still loading, at most 20 minutes) and are stopped within 30 seconds after that; each opening gets a new
+  address. Cloudflare carries the encrypted pieces and the viewer page over HTTPS; it never sees the key (the
+  fragment), but, like any host of the page, it is trusted to deliver the page unmodified. Visitors are rate limited
+  by the address Cloudflare reports. Quick tunnels are a free Cloudflare service without an uptime promise: if one
+  can't open, making the link fails and nothing is shared. You can turn links for anyone off, or use your own address.
 - **What the server and its operator can see.** When a link was made and when it ends, how many items and bytes it
   holds, whether it has a password, and how often it was opened (and, like any web server, the addresses that
   connect). Not the photos, videos, their names or the title.

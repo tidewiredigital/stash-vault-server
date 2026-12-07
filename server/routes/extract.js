@@ -71,7 +71,7 @@ extractRouter.post('/extract/jobs', ah(async (req, res) => {
   if (albumId !== null && !(Number.isInteger(albumId) && albumId > 0)) throw bad('Bad albumId');
   const newAlbum = typeof b.newAlbum === 'string' && b.newAlbum.trim() ? b.newAlbum.trim().slice(0, 120) : null;
   const active = db.prepare("SELECT COUNT(*) c FROM extract_jobs WHERE vault = ? AND status IN ('queued','running')").get(req.vault).c;
-  if (active >= 200) throw bad('Too many jobs waiting — try again when some have finished');
+  if (active >= 200) throw bad('Too many jobs waiting. Try again when some have finished.');
   res.status(202).json(createJob(req.vault, { ...r, albumId, newAlbum }));
 }));
 

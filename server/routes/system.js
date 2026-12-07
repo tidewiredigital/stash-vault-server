@@ -7,7 +7,7 @@ import { DIRS, IMPORT_DIR, MEDIA_DIR, CACHE_DIR, VERSION, CONFIG_DIR, DOWNLOADS_
 import { importMany, resolveDest, isMediaName, isArchiveName } from '../importer.js';
 import { startActivity, listActivity, clearActivity } from '../activity.js';
 import { detectHw, cleanupHlsDir, queueConvert } from '../transcode.js';
-import { verifySecret } from '../auth.js';
+import { checkPassword } from '../auth.js';
 import { createKey, loadKeyWithPassword, encryptionConfigured, keyLoaded, encryptFile, decryptToFile, originalPath, thumbPath, copyPath, withItem } from '../storage.js';
 import { ICONS } from '../branding.js';
 import { listQuarantine, deleteQuarantined, QUARANTINE_DAYS } from '../quarantine.js';
@@ -22,10 +22,18 @@ const CHUNK = 8 * 1024 * 1024;
 systemRouter.post('/upload/init', ah(async (req, res) => {
   const { name, size, lastModified } = req.body || {};
   if (!name) throw bad('name required');
+  // the size is said up front and every piece has to fit inside it, so it has to be real: a made-up huge size let one
+  // piece at a far offset make a giant file
+  const n = Number(size);
+  if (!Number.isInteger(n) || n <= 0 || n > 100 * 1024 ** 3) throw bad('Bad file size');
+  let free = Infinity;
+  try { const st = await fs.promises.statfs(DIRS.uploads); free = st.bavail * st.bsize; } catch { /* unknown */ }
+  if (n * 2 > free) throw bad('Your server doesn\'t have enough free space for this file');
+  if ([...uploads.values()].filter((x) => x.vault === req.vault).length >= 50) throw bad('Too many uploads at once');
   const id = randomId(12);
   const file = path.join(DIRS.uploads, id);
   await fs.promises.writeFile(file, '');
-  uploads.set(id, { id, file, name: String(name), size: Number(size) || 0, mtime: Number(lastModified) || null, vault: req.vault, created: now() });
+  uploads.set(id, { id, file, name: String(name).slice(0, 255), size: n, mtime: Number(lastModified) || null, vault: req.vault, created: now() });
   res.json({ id, chunk: CHUNK });
 }));
 
@@ -34,7 +42,7 @@ systemRouter.put('/upload/:id', express.raw({ type: '*/*', limit: '20mb' }), ah(
   if (!u || u.vault !== req.vault) throw bad('Unknown upload');
   const offset = Number(req.query.offset) || 0;
   // pieces only within the size announced at the start (a stray offset made a huge file)
-  if (!Number.isInteger(offset) || offset < 0 || (u.size > 0 && offset + req.body.length > u.size)) throw bad('Upload piece is outside the file');
+  if (!Number.isInteger(offset) || offset < 0 || !Buffer.isBuffer(req.body) || offset + req.body.length > u.size) throw bad('Upload piece is outside the file');
   const fh = await fs.promises.open(u.file, 'r+');
   try { await fh.write(req.body, 0, req.body.length, offset); } finally { await fh.close(); }
   res.json({ ok: true });
@@ -149,7 +157,7 @@ systemRouter.get('/settings/encryption', (req, res) => {
 systemRouter.post('/settings/encryption', ah(async (req, res) => {
   mainOnly(req);
   const { enable, password } = req.body || {};
-  if (!verifySecret(password || '', getSetting('auth.passwordHash'))) throw bad('Password is incorrect');
+  if (!(await checkPassword(req, password))) throw bad('Password is incorrect');
   if (encJob) throw bad('An encryption job is already running');
   if (enable) {
     if (!encryptionConfigured()) createKey(password); else if (!keyLoaded()) loadKeyWithPassword(password);

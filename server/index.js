@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import http from 'node:http';
 import express from 'express';
@@ -13,7 +14,7 @@ import { syncRouter } from './routes/sync.js';
 import { extractRouter } from './routes/extract.js';
 import { overviewRouter } from './routes/overview.js';
 import { storageRouter, resumeStorageSwitch } from './routes/storage.js';
-import { resumeExtractJobs } from './extract.js';
+import { resumeExtractJobs, mergeSourceTags } from './extract.js';
 import { detectHw, cleanupHlsDir } from './transcode.js';
 import { iconPng, manifest } from './branding.js';
 import { HttpError, rmrf } from './util.js';
@@ -22,8 +23,9 @@ import { purgeQuarantine } from './quarantine.js';
 import { eventsHandler } from './events.js';
 import { dualServer, certFingerprint } from './tls.js';
 import { securityRouter, requireHttpsMiddleware } from './security.js';
-import { shareRouter, publicShareRouter, sharePage, startShareSweeper } from './routes/share.js';
+import { shareRouter, publicShareRouter, sharePage, startShareSweeper, serviceWorker } from './routes/share.js';
 import { changesHandler, notifyChanges, purgeRemovedLog } from './livesync.js';
+import { close as closeDoor } from './door.js';
 
 const app = express();
 app.locals.INTERNAL_TOKEN = INTERNAL_TOKEN;
@@ -65,7 +67,7 @@ const VENDOR = {
   'webauthn.js': 'node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js',
 };
 app.get('/vendor/:name', (req, res) => {
-  const f = VENDOR[req.params.name];
+  const f = Object.hasOwn(VENDOR, req.params.name) ? VENDOR[req.params.name] : null;
   if (!f) return res.status(404).end();
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.type(req.params.name.endsWith('.mjs') ? 'application/javascript' : 'application/javascript');
@@ -105,6 +107,7 @@ app.use('/api', requireUnlocked, extractRouter, mediaRouter, collectionsRouter, 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 // ---------- share link viewer (public) ----------
+app.get('/s/sw.js', serviceWorker);
 app.get('/s/:id', ...sharePage);
 
 // ---------- static app ----------
@@ -114,15 +117,25 @@ const indexHtml = () => fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'ut
   .replaceAll('{{VERSION}}', VERSION)
   .replaceAll('{{ICON_V}}', encodeURIComponent(getSetting('app.icon')));
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-app.get('*', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.type('html').send(indexHtml()); });
+// only the app's own scripts run on the page (and its two small inline ones, by their exact contents): if a name or
+// caption ever got past the escaping, it still couldn't run script
+const inlineHashes = (html) => [...html.matchAll(/<script(?: type="importmap")?>([\s\S]*?)<\/script>/g)]
+  .map((m) => `'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`).join(' ');
+app.get('*', (req, res) => {
+  const html = indexHtml();
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Content-Security-Policy', `script-src 'self' ${inlineHashes(html)}; object-src 'none'; base-uri 'none'; worker-src 'self' blob:; frame-ancestors 'self'`);
+  res.type('html').send(html);
+});
 
 // ---------- errors ----------
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
   const status = err instanceof HttpError ? err.status : err.status || 500;
-  if (status >= 500) console.error(`[error] ${req.method} ${req.originalUrl}:`, err.stack || err.message);
+  if (status >= 500) console.error(`[error] ${req.method} ${req.path}:`, err.stack || err.message);
   if (res.headersSent) return res.destroy();
-  res.status(status).json({ error: err.message || 'Server error', code: err.code });
+  // a server fault's own text (file paths, tool output, internal addresses) stays in the log
+  res.status(status).json({ error: status >= 500 && !(err instanceof HttpError) ? 'Something went wrong on the server. Try again.' : err.message || 'Server error', code: err.code });
 });
 
 // ---------- server ----------
@@ -139,6 +152,9 @@ server.listen(PORT, async () => {
   if (certFingerprint()) console.log(`  https:  same port, certificate SHA-256 ${certFingerprint().match(/../g).slice(0, 8).join(':')}…`);
   await cleanupHlsDir().catch(() => {});
   await rmrf(DIRS.work); fs.mkdirSync(DIRS.work, { recursive: true });
+  // uploads cut off by a restart can't be finished (the list of them lived in memory): their pieces would stay forever
+  await rmrf(DIRS.uploads); fs.mkdirSync(DIRS.uploads, { recursive: true });
+  try { mergeSourceTags(); } catch (e) { console.error('source tag merge:', e.message); }
   resumeExtractJobs();
   try { resumeStorageSwitch(); } catch (e) { console.error('storage resume:', e.message); }
   // left over from when the server had its own web browser (profile, cookies, VPN configs)
@@ -154,6 +170,7 @@ server.listen(PORT, async () => {
 
 async function shutdown(sig) {
   console.log(`${sig} received, shutting down`);
+  closeDoor();
   server.closeAll();
   process.exit(0);
 }

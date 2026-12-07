@@ -92,7 +92,7 @@ export function videoInfo(probe) {
   if (v?.avg_frame_rate) { const [n, d] = v.avg_frame_rate.split('/').map(Number); if (d) fps = n / d; }
   return {
     width, height, fps: Math.round(fps * 100) / 100,
-    duration: Number(probe.format.duration || v?.duration || 0),
+    duration: saneDuration(probe.format.duration || v?.duration),
     vcodec: v?.codec_name || null, acodec: a?.codec_name || null,
     container: String(probe.format.format_name || '').split(',')[0],
     bitrate: Number(probe.format.bit_rate || 0),
@@ -129,10 +129,10 @@ export async function imageSource(file, ext) {
   let input = file;
   if (!SHARP_IN.has(ext)) input = await decodeToJpeg(file, ext);
   let meta;
-  try { meta = await sharp(input, { animated: false, limitInputPixels: 400_000_000 }).metadata(); }
+  try { meta = await sharp(input, { animated: false, limitInputPixels: 268_402_689 }).metadata(); }
   catch {
     input = await decodeToJpeg(file, ext);
-    meta = await sharp(input, { limitInputPixels: 400_000_000 }).metadata();
+    meta = await sharp(input, { limitInputPixels: 268_402_689 }).metadata();
   }
   let { width, height } = meta;
   if (meta.orientation >= 5) [width, height] = [height, width];
@@ -140,7 +140,7 @@ export async function imageSource(file, ext) {
 }
 
 export async function makeThumb(input) {
-  return sharp(input, { animated: false, limitInputPixels: 400_000_000 })
+  return sharp(input, { animated: false, limitInputPixels: 268_402_689 })
     .rotate()
     .resize({ width: 480, height: 480, fit: 'outside', withoutEnlargement: true })
     .flatten({ background: '#000' })
@@ -167,7 +167,7 @@ export function needsDisplayCopy(ext) { return NEEDS_DISPLAY.has(ext); }
 export function safariCanShow(ext) { return SAFARI_IMG.has(ext); }
 
 export async function displayJpeg(input) {
-  return sharp(input, { limitInputPixels: 400_000_000 }).rotate().resize({ width: 4096, height: 4096, fit: 'inside', withoutEnlargement: true })
+  return sharp(input, { limitInputPixels: 268_402_689 }).rotate().resize({ width: 4096, height: 4096, fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: 90 }).toBuffer();
 }
 
@@ -180,3 +180,9 @@ export const MIME = {
   '3gp': 'video/3gpp', ogv: 'video/ogg',
 };
 export const mimeFor = (ext) => MIME[ext] || 'application/octet-stream';
+
+/** a length in seconds a file or a device claims: unknown (0) when it isn't a sane number, at most two days */
+export function saneDuration(x) {
+  const d = Number(x);
+  return Number.isFinite(d) && d > 0 ? Math.min(d, 48 * 3600) : 0;
+}

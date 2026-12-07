@@ -1,6 +1,6 @@
 import { html, render, useEffect, useState, useStore, app, api, get, post, bus, ls } from './lib.js';
 import { OverlayHost, toast, promptBox, toastErr } from './ui.js';
-import { SetupScreen, LoginScreen, LockScreen } from './auth.js';
+import { SetupScreen, LoginScreen, LockScreen, SecureBrowser, isSecureStep } from './auth.js';
 import { Shell } from './shell.js';
 import { UploadHud, installDropZone } from './upload.js';
 import { initE2E, lockE2E } from './e2e.js';
@@ -130,12 +130,17 @@ app.sub((s) => { if (s.auth?.unlocked && s.auth?.encryptionLocked && !askedKey) 
 // ---------- root ----------
 function Root() {
   const auth = useStore(app, (s) => s.auth);
+  const [secureStep, setSecureStep] = useState(isSecureStep);
   const [mounted, setMounted] = useState(false); // never render the library before the first unlock
   useEffect(() => { refreshAuth(); installDropZone(); }, []);
   useEffect(() => { if (auth?.unlocked) setMounted(true); if (auth && !auth.loggedIn) setMounted(false); }, [auth?.unlocked, auth?.loggedIn]);
   if (!auth) return html`<div class="boot" />`;
   if (!auth.setup) return html`<${SetupScreen} />`;
   if (!auth.loggedIn) return html`<${LoginScreen} />`;
+  // arrived on https:// from "Switch to HTTPS": finish with the Require HTTPS step
+  if (secureStep && auth.unlocked && auth.vault === 'main') {
+    return html`<div class="auth"><${SecureBrowser} onDone=${() => { history.replaceState(null, '', location.pathname + location.search); setSecureStep(false); }} /></div>`;
+  }
   return html`
     ${mounted && auth.vault && html`<${Shell} key=${auth.vault} vault=${auth.vault} />`}
     ${!auth.unlocked && html`<${LockScreen} />`}

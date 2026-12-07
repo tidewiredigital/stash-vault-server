@@ -1,6 +1,8 @@
 // Live sync (2.11): what changed in a vault since a moment, so an open iPhone and iPad can follow each other within
 // seconds. The apps hear "something changed" on /api/events and then ask here for the details.
-//  GET /api/sync/changes?since=<ms> → { now, changed: [...], removed: [ids], more }
+//  GET /api/sync/changes?since=<ms>[&after=<id>] → { now, changed: [...], removed: [ids], more, after? }
+// A page cut short (more: true) also gives `after`, the last item's id: the next page is asked for with both, and
+// carries on exactly there (by time alone, a batch of more than 2,000 items stamped in the same moment repeated forever).
 // Every change to an item's favorite, caption, name, trash state, albums, people or tags stamps media.updated_at
 // (database triggers, so edits from the web page count too); items deleted for good are listed in media_removed.
 import { db, now } from './db.js';
@@ -13,10 +15,15 @@ const OVERLAP = 2000;
 export function changesHandler(req, res) {
   const v = req.vault;
   const since = Math.max(0, Number(req.query.since) || 0);
+  const after = req.query.after != null && /^\d+$/.test(String(req.query.after)) ? Number(req.query.after) : null;
   const stamp = now();
-  const from = Math.max(0, since - OVERLAP);
-  const rows = db.prepare(`SELECT id, favorite, caption, filename, deleted_at, updated_at FROM media
-    WHERE vault = ? AND live_hidden = 0 AND updated_at > ? ORDER BY updated_at LIMIT ?`).all(v, from, LIMIT + 1);
+  // a continuation picks up right after the last item it got (no look-back needed: the first page already had it)
+  const from = after != null ? since : Math.max(0, since - OVERLAP);
+  const rows = after != null
+    ? db.prepare(`SELECT id, favorite, caption, filename, deleted_at, updated_at FROM media
+        WHERE vault = ? AND live_hidden = 0 AND (updated_at > ? OR (updated_at = ? AND id > ?)) ORDER BY updated_at, id LIMIT ?`).all(v, since, since, after, LIMIT + 1)
+    : db.prepare(`SELECT id, favorite, caption, filename, deleted_at, updated_at FROM media
+        WHERE vault = ? AND live_hidden = 0 AND updated_at > ? ORDER BY updated_at, id LIMIT ?`).all(v, from, LIMIT + 1);
   const more = rows.length > LIMIT;
   if (more) rows.length = LIMIT;
   const albums = db.prepare('SELECT id, parent_id, name FROM albums WHERE vault = ?').all(v);
@@ -37,7 +44,8 @@ export function changesHandler(req, res) {
   }));
   const removed = more ? [] : db.prepare('SELECT media_id FROM media_removed WHERE vault = ? AND ts > ?').all(v, from).map((r) => r.media_id);
   // when the answer was cut short, the next request starts where this one stopped
-  res.json({ now: more ? rows[rows.length - 1].updated_at : stamp, changed, removed, more });
+  const last = rows[rows.length - 1];
+  res.json({ now: more ? last.updated_at : stamp, changed, removed, more, ...(more ? { after: last.id } : {}) });
 }
 
 // requests that change the library: the open apps of that vault hear about it (debounced in emit)

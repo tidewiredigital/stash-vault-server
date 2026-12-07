@@ -14,7 +14,7 @@ const plural = (x, w, ws = `${w}s`) => `${n(x)} ${x === 1 ? w : ws}`;
 const fmtUptime = (s) => (s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`);
 
 export async function askRecoveryKey() {
-  if (!e2e.get().supported) { toast(`Open https://${location.host} to see iPhone backups — browsers only decrypt on secure pages.`, 'info', 5000); return; }
+  if (!e2e.get().supported) { toast(`Open https://${location.host} to see iPhone backups. Browsers only decrypt on secure pages.`, 'info', 5000); return; }
   const code = await promptBox('Unlock iPhone Backups', { message: 'Enter the recovery key from the Stash app (Settings → Encryption → Show Recovery Key). Your photos are decrypted in this browser only.', placeholder: 'XXXX-XXXX-…', ok: 'Unlock', autocapitalize: 'characters' });
   if (!code) return;
   try { await unlockE2E(code); toast('iPhone backups unlocked in this browser', 'ok'); setTimeout(() => location.reload(), 600); } catch (e) { toastErr(e); }
@@ -132,7 +132,7 @@ export function OverviewView({ active }) {
               <div><b>No backups yet</b><p>Connect the Stash app on your iPhone to this server. Backups and offloaded photos show up here, end-to-end encrypted.</p></div>
             </div>` : html`
             <div class="big-line">
-              <div><div class="big-num">${B.last ? fmtAgo(B.last) : '—'}</div><div class="muted small">Last backup${B.last ? ` · ${new Date(B.last).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}</div></div>
+              <div><div class="big-num">${B.last ? fmtAgo(B.last) : 'Never'}</div><div class="muted small">Last backup${B.last ? ` · ${new Date(B.last).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}</div></div>
               <div><div class="big-num">${n(B.items)}</div><div class="muted small">Items backed up · ${fmtSize(B.bytes)}</div></div>
               <div><div class="big-num">${n(B.lastDay)}</div><div class="muted small">In the last 24 hours</div></div>
             </div>`}
@@ -140,7 +140,7 @@ export function OverviewView({ active }) {
             <${Icon} n=${B.endToEnd > 0 ? 'lock' : 'info'} />
             <div class="e2e-text">${B.endToEnd > 0 ? html`
               <b>End-to-end encrypted · ${plural(B.endToEnd, 'item')}</b>
-              <span>${keys.unlocked ? 'Unlocked in this browser only. Forgotten when you lock or close the tab.' : !keys.supported ? `To view them here, open https://${location.host} — browsers only decrypt on secure pages.` : 'The server only stores ciphertext. Your recovery key opens them in this browser.'}</span>` : html`
+              <span>${keys.unlocked ? 'Unlocked in this browser only. Forgotten when you lock or close the tab.' : !keys.supported ? `To view them here, open https://${location.host}. Browsers only decrypt on secure pages.` : 'The server only stores ciphertext. Your recovery key opens them in this browser.'}</span>` : html`
               <b>Not end-to-end encrypted</b><span>These backups are readable on the server. Turn on end-to-end encryption in the Stash app (Settings → Encryption).</span>`}</div>
             ${B.endToEnd > 0 && keys.supported && (keys.unlocked
               ? html`<button class="btn small" onClick=${async () => { if (await confirmBox('Lock iPhone backups?', 'They show as locked again until you enter the recovery key.', 'Lock')) { lockE2E(); location.reload(); } }}>Lock</button>`
@@ -211,7 +211,7 @@ export function OverviewView({ active }) {
               <div class="muted small">${o.importFolder.count ? `files waiting · ${fmtSize(o.importFolder.bytes)}` : 'Copy files into the import folder on your server, then import them here.'}</div></div>
             <div class="row-actions">
               <button class="btn" onClick=${() => nav.openIn('settings', { v: 'settings', section: 'import' })}>Options</button>
-              <button class="btn primary" disabled=${!o.importFolder.count} onClick=${async () => { try { await post('import/folder/run', {}); toast('Importing — see Activity', 'ok'); setTimeout(load, 800); } catch (e) { toastErr(e); } }}>Import Now</button>
+              <button class="btn primary" disabled=${!o.importFolder.count} onClick=${async () => { try { await post('import/folder/run', {}); toast('Importing. See Activity.', 'ok'); setTimeout(load, 800); } catch (e) { toastErr(e); } }}>Import Now</button>
             </div>
           </div>
         <//>`}

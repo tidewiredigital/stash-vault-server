@@ -111,6 +111,13 @@ const MIGRATIONS = [
      items INTEGER NOT NULL DEFAULT 0, kdf TEXT
    );
    CREATE INDEX shares_vault ON shares(vault, created_at);`,
+  // 2.13: links anyone can open from outside the home (through the share door)
+  `ALTER TABLE shares ADD COLUMN outside INTEGER NOT NULL DEFAULT 0;`,
+  // 2.16: opening a link needs proof of its key (and of the password, for password links), not just its address
+  `ALTER TABLE shares ADD COLUMN open_hash TEXT;
+   ALTER TABLE shares ADD COLUMN pw_hash TEXT;
+   ALTER TABLE shares ADD COLUMN pw_fails INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE extract_jobs ADD COLUMN restarts INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (v INTEGER)');

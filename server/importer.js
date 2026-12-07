@@ -82,7 +82,7 @@ async function doImport(src, opts) {
   const { ext, kind } = await detectKind(src, name);
   if (!kind) throw new Error(`Unsupported file type: ${name}`);
   const encrypt = !!getSetting('library.encrypt');
-  if (encrypt && !keyLoaded()) throw new Error('Encrypted vault is locked — sign in with your password first');
+  if (encrypt && !keyLoaded()) throw new Error('The encrypted vault is locked. Sign in with your password first.');
 
   const sha = await hashFile(src);
   const dup = db.prepare('SELECT * FROM media WHERE vault = ? AND sha256 = ? AND deleted_at IS NULL').get(vault, sha);
@@ -184,7 +184,7 @@ function pairLive(id) {
 
 // ---------- archives ----------
 export async function extractArchive(file, outDir) {
-  await checkArchiveEntries(file);
+  await checkArchiveEntries(file, path.dirname(outDir));
   await fs.promises.mkdir(outDir, { recursive: true });
   await run('unar', ['-q', '-f', '-D', '-o', outDir, file], { timeout: 30 * 60_000 });
   return walk(outDir);
@@ -192,14 +192,29 @@ export async function extractArchive(file, outDir) {
 
 /** archives come from the web and download clients: one with links in it (a link to /config, then a file "through" it)
  *  or paths that climb out of the folder is refused before anything is extracted */
-async function checkArchiveEntries(file) {
+// An archive whose list of files can't be read is refused (it used to be extracted unchecked, so a listing too big to
+// read skipped the checks). One that unpacks to more than the free space (less a reserve), or to more than 200 GB or
+// 100,000 files, is refused too: a small "zip bomb" could otherwise fill the disk the database lives on.
+const ARCHIVE_MAX_BYTES = 200 * 1024 ** 3;
+const ARCHIVE_MAX_FILES = 100_000;
+async function checkArchiveEntries(file, workDir) {
   let list;
-  try { list = JSON.parse((await run('lsar', ['-j', file], { timeout: 5 * 60_000 })).stdout.toString()); } catch { return; }   // unreadable listing: unar decides
-  for (const e of list?.lsarContents || []) {
+  try { list = JSON.parse((await run('lsar', ['-j', file], { timeout: 5 * 60_000, maxBuffer: 256 * 1024 * 1024 })).stdout.toString()); } catch {
+    throw new Error("couldn't read the archive's list of files");
+  }
+  const entries = Array.isArray(list?.lsarContents) ? list.lsarContents : null;
+  if (!entries) throw new Error("couldn't read the archive's list of files");
+  if (entries.length > ARCHIVE_MAX_FILES) throw new Error('archive has too many files');
+  let total = 0;
+  for (const e of entries) {
     const name = String(e.XADFileName || '');
     if (e.XADIsLink || e.XADIsHardLink || e.XADLinkDestination !== undefined) throw new Error(`archive contains a link (${name.slice(0, 80)})`);
     if (name.startsWith('/') || name.split(/[\\/]/).includes('..')) throw new Error(`archive path leaves its folder (${name.slice(0, 80)})`);
+    total += Math.max(0, Number(e.XADFileSize) || 0);
   }
+  let free = Infinity;
+  try { const st = await fs.promises.statfs(workDir); free = st.bavail * st.bsize; } catch { /* unknown */ }
+  if (total > ARCHIVE_MAX_BYTES || total > free - 5 * 1024 ** 3) throw new Error('archive is too big to unpack here');
 }
 
 /**

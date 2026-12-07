@@ -354,7 +354,7 @@ function LockBanner() {
   const needE2E = sealed > 0 && !keys.unlocked;
   if (!needE2E && !auth?.encryptionLocked) return null;
   const unlockPhone = async () => {
-    if (!keys.supported) { toast(`Open https://${location.host} to see iPhone backups — browsers only decrypt on secure pages.`); return; }
+    if (!keys.supported) { toast(`Open https://${location.host} to see iPhone backups. Browsers only decrypt on secure pages.`); return; }
     const code = await promptBox('Unlock iPhone Backups', { message: 'Enter the recovery key from the Stash app (Settings → Encryption → Show Recovery Key). Your photos are decrypted in this browser only.', placeholder: 'XXXX-XXXX-…', ok: 'Unlock', autocapitalize: 'characters' });
     if (!code) return;
     try { await unlockE2E(code); toast('iPhone backups unlocked in this browser', 'ok'); setTimeout(() => location.reload(), 600); } catch (e) { toastErr(e); }
@@ -423,7 +423,9 @@ export function MediaPage({ route, active }) {
     return [];
   };
 
-  const sub = kind === 'performer' && info ? `${info.count} item${info.count === 1 ? '' : 's'}` : trash ? 'Kept for 30 days, then deleted' : undefined;
+  const trashDays = Number(app.get().settings?.['library.trashDays']) || 30;
+  const sub = kind === 'performer' && info ? `${info.count} item${info.count === 1 ? '' : 's'}`
+    : trash ? (trashDays >= 3650 ? 'Kept until you empty it' : `Kept for ${trashDays} days, then deleted`) : undefined;
   return html`<${GridPage} scope=${route.scope} title=${title} subtitle=${sub} back active=${active} trash=${trash} menuItems=${menuItems}
     emptyTitle=${trash ? 'No Recently Deleted Items' : kind === 'album' ? 'This Album Is Empty' : 'Nothing Here Yet'}
     emptyText=${kind === 'album' ? html`<p>Add items from your Library with Select → Add to Album, or import straight into this album.</p>

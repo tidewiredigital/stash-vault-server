@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -95,6 +96,16 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function clientIp(req) {
   // the socket address only: forwarded-for headers are set by the client and can't be trusted on a LAN server
   return String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+}
+
+/** an address for counting: IPv4 as is, IPv6 by its /64 */
+export function addrKey(ip) {
+  const a = String(ip || '').replace(/^::ffff:(?=\d+\.)/, '');
+  if (!net.isIPv6(a)) return a;
+  const [head, tail = ''] = a.split('::');
+  const h = head ? head.split(':') : []; const t = tail ? tail.split(':') : [];
+  const full = a.includes('::') ? [...h, ...Array(8 - h.length - t.length).fill('0'), ...t] : h;
+  return `${full.slice(0, 4).map((x) => (parseInt(x, 16) || 0).toString(16)).join(':')}::/64`;
 }
 
 export function parseCookieHeader(h = '') {

@@ -139,7 +139,7 @@ collectionsRouter.patch('/performers/:id', (req, res) => {
   if (b.name !== undefined) {
     const name = String(b.name).trim().slice(0, 120);
     const clash = db.prepare('SELECT id FROM performers WHERE vault = ? AND name = ? COLLATE NOCASE AND id != ?').get(req.vault, name, p.id);
-    if (clash) throw bad('Someone with that name exists — use Merge instead');
+    if (clash) throw bad('Someone with that name already exists. Use Merge instead.');
     if (name) db.prepare('UPDATE performers SET name = ? WHERE id = ?').run(name, p.id);
   }
   if (b.coverMediaId !== undefined) db.prepare('UPDATE performers SET cover_media_id = ? WHERE id = ?').run(ownMedia(req, b.coverMediaId), p.id);

@@ -5,11 +5,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export function parseAttrs(s) {
+// One pass over the line, no backtracking pattern: a hostile playlist with a giant attribute used to make the old
+// pattern take minutes (the whole server waits while it runs).
+export function parseAttrs(text) {
   const out = {};
-  const re = /([A-Z0-9-]+)=("([^"]*)"|[^,]*)/g;
-  let m;
-  while ((m = re.exec(s))) out[m[1]] = m[3] !== undefined ? m[3] : m[2];
+  const s = String(text).slice(0, 16_384);
+  let i = 0;
+  while (i < s.length) {
+    const eq = s.indexOf('=', i);
+    if (eq < 0) break;
+    const key = s.slice(i, eq).trim();
+    let val; let next;
+    if (s[eq + 1] === '"') {
+      const q = s.indexOf('"', eq + 2);
+      val = s.slice(eq + 2, q < 0 ? s.length : q);
+      const c = q < 0 ? -1 : s.indexOf(',', q);
+      next = c < 0 ? s.length : c + 1;
+    } else {
+      const c = s.indexOf(',', eq + 1);
+      val = s.slice(eq + 1, c < 0 ? s.length : c);
+      next = c < 0 ? s.length : c + 1;
+    }
+    if (/^[A-Z0-9-]{1,64}$/.test(key)) out[key] = val;
+    i = next;
+  }
   return out;
 }
 
@@ -22,12 +41,14 @@ export const isMaster = (text) => /#EXT-X-STREAM-INF/i.test(text);
 export function pickVariant(text, base) {
   const ls = lines(text);
   const variants = []; const audio = [];
+  // the next line that isn't a comment, worked out once from the end (looking ahead from every tag was slow on purpose-made playlists)
+  const nextUri = new Array(ls.length + 1).fill(ls.length);
+  for (let k = ls.length - 1; k >= 0; k--) nextUri[k] = ls[k].startsWith('#') ? nextUri[k + 1] : k;
   for (let i = 0; i < ls.length; i++) {
     const l = ls[i];
     if (l.startsWith('#EXT-X-STREAM-INF:')) {
       const a = parseAttrs(l.slice(18));
-      let j = i + 1;
-      while (j < ls.length && ls[j].startsWith('#')) j++;
+      const j = nextUri[i + 1];
       if (j < ls.length) variants.push({ bw: Number(a.BANDWIDTH) || Number(a['AVERAGE-BANDWIDTH']) || 0, url: resolve(ls[j], base), audio: a.AUDIO || null });
     } else if (l.startsWith('#EXT-X-MEDIA:')) {
       const a = parseAttrs(l.slice(13));
