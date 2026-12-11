@@ -45,7 +45,7 @@ we'll arrange a private channel. Please include the version (app and/or server),
 **Files.** Each vault has its own random 256-bit key. Every photo, video and thumbnail is encrypted with
 AES-256-GCM in 1 MB chunks (so videos can seek without decrypting everything). Each chunk is authenticated together
 with the file's header, its position and whether it is the last chunk, so chunks can't be reordered, swapped
-between files or cut off without detection. The library database (names, albums, people, tags) is encrypted with
+between files or cut off without detection. The library database (names, albums, people, tags, Secure Notes and saved passwords) is encrypted with
 the same key and only opened in memory while the vault is unlocked. The vault folders are excluded from iCloud and
 computer backups.
 
@@ -64,11 +64,23 @@ requires the current enrolled biometrics (and a device passcode). Adding a new f
 
 **Decoy vault (Stash Pro).** A second passcode opens a separate vault with its own key. The main vault keeps a copy
 of the decoy's key (so it can change the decoy's passcode); the decoy has no way to reach the main key. The server
-link, share links and live sync are only available in the main vault.
+link, share links, live sync and the password manager are only available in the main vault; the decoy vault has no
+saved passwords at all.
 
 **Break-in alerts (Stash Pro).** When someone enters a wrong passcode, Stash can take a photo with the front
 camera. Because this happens while the vault is locked, the log and photos are encrypted with a separate key kept
 in the Keychain (this device only), not with your passcode. Anyone who can unlock the vault can see and delete them.
+
+**Passwords (Stash Pro, app 3.34).** The password manager only works inside Stash's own browser. Saved logins live in
+the vault's encrypted library database. Stash has no AutoFill extension and never gives logins to iOS AutoFill, the
+Passwords app or other apps. The script that notices login fields runs in Stash's own isolated JavaScript world (the
+page can't see it, call it or send messages as it) and only in the page's main frame, never in embedded frames. Which
+site a login belongs to comes from WebKit's record of the page's origin, never from anything the page says. A login
+is offered on its own site and that site's subdomains, and it is only filled when you tap it; on a page without HTTPS
+Stash asks first. Showing, copying or exporting a password asks for Face ID or the passcode (one check covers a
+minute). Copied passwords stay on the device (no Handoff) and clear from the clipboard after 2 minutes. A CSV export
+is not encrypted, Stash says so before writing it, and it deletes its own copy as soon as the share sheet closes.
+Weak and reused password checks run on the device; passwords are never sent to a breach-checking service.
 
 **Backup file and iCloud backups.** A backup file contains your encrypted items re-encrypted with a random file key,
 which is wrapped with a key derived from your backup password using PBKDF2-HMAC-SHA256 (600,000 iterations). iCloud
@@ -93,6 +105,18 @@ recovery key (HKDF-SHA256 of a 160-bit random code); the recovery key itself is 
 Duplicate detection uses an HMAC of the file's hash under the backup key, so the server can spot re-uploads without
 learning the real hash. The web interface can open these backups in your browser after you enter the recovery key;
 decryption happens in the browser.
+
+**Secure Notes and passwords on the server.** Notes (server 2.17+) and saved passwords (server 2.18+) are sealed with
+the same backup key before upload: one encrypted index for the notes plus one encrypted file per attachment, and one
+encrypted index for the passwords. The server stores them as they are and can't read them, and nothing is sent until
+the backup key exists. The password index carries a version number: a device that sends a copy based on an older
+version is turned away, brings in the newer copy, merges and tries again, so two devices never overwrite each other.
+If the backup key is replaced, the server deletes the notes and passwords sealed with the old one.
+
+**Built-in Tailscale (app 3.33, optional, off by default).** The app can join your own tailnet with Tailscale's
+open-source TailscaleKit to reach your server away from home. It is not a VPN: only the app's connections to your
+server go through it, and sign-in happens on Tailscale's own page with your Tailscale account. Tailscale encrypts
+that traffic end to end.
 
 **Server credentials on the phone.** The server username, password and passcode are kept in the Keychain, sealed
 with the main vault's key, so they are only usable while the main vault is open.
@@ -202,7 +226,9 @@ the metadata the server already had moves (favorites, captions, names, trash, al
 items; end-to-end encrypted files stay encrypted and are opened only on devices with the backup key. Live sync stops
 when the app goes to the background, locks, switches to the decoy vault, or when Stash Pro ends; the regular backup
 keeps working. An item deleted for good on one device is deleted on the others too (or moved to Recently Deleted
-there if it wasn't already in the trash).
+there if it wasn't already in the trash). Saved passwords move the same way (server 2.18+): the server only announces
+that the sealed password index changed, and each device fetches it, opens it with the backup key and merges it with
+its own (the newer edit wins; a delete wins over older edits).
 
 ## Algorithms at a glance
 
@@ -216,6 +242,8 @@ there if it wasn't already in the trash).
 | Server encryption at rest | AES-256-GCM chunks; key wrapped under scrypt (N=32768) of the server password |
 | App ↔ server | TLS 1.2+ with the server's certificate pinned by SHA-256 fingerprint |
 | Share links | AES-256-GCM chunks; key = HKDF-SHA256(random 256-bit link key [‖ PBKDF2-HMAC-SHA256(password, 600,000)]) |
+| Secure Notes and passwords on the server | AES-256-GCM chunks with the end-to-end backup key |
+| Generated passwords | `SecRandomCopyBytes`, without modulo bias |
 
 All randomness comes from the operating system's secure random generator (`SecRandomCopyBytes`, CryptoKit, and
 Node.js `crypto.randomBytes` / WebCrypto).

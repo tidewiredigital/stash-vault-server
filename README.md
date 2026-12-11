@@ -18,14 +18,16 @@ Stash Vault works on its own. The server is optional, and gives your library a h
 
 | | |
 |---|---|
-| **End-to-end encrypted backups** | Your iPhone encrypts everything before it leaves the phone. The server only stores encrypted files and never has the key. |
+| **End-to-end encrypted backups** | Your iPhone encrypts everything before it leaves the phone: photos, videos, Secure Notes and saved passwords. The server only stores encrypted files and never has the key. |
 | **Free up space** | Keep older items only on the server. They stream back to the app when you open them. |
 | **Web dashboard** | Browse, search and organize your library from any computer: albums, people, tags, favorites, split view. Encrypted iPhone backups open right in the browser with your recovery key. |
 | **Send to Server** | Send a page from the app; the server lists the photos and videos it found and saves the ones you pick. New items are encrypted automatically. |
 | **Library folder** | Your photos and videos live on a storage drive (by default a share on the array), not the cache drive. See where they are and move them back and forth any time in Settings → Storage. |
 | **Video conversion** | Intel Quick Sync (or CPU) converts videos so everything plays on iPhone. |
 | **Private share links** | Share photos and videos with a link, with an optional password. Links for anyone open from anywhere with no setup and end within 15 minutes to a day; links for your home network can last up to a month. The app encrypts them before upload and the key stays in the link, so this server can't see them. |
-| **Live sync** | With the app open on your iPhone and iPad, changes on one show up on the other within seconds. |
+| **Live sync** | With the app open on your iPhone and iPad, changes on one show up on the other within seconds, including the logins saved in the app's browser. |
+| **Secure Notes and passwords** | The app's encrypted notes and the passwords saved in its browser are backed up here too, sealed on the phone so the server can't read them, and come back on your other devices. If two devices change passwords at the same time, neither change is lost. |
+| **Reach it from anywhere** | The app has Tailscale built in: turn it on in the app and sign in to your own Tailscale account, and it reaches this server away from home. No Tailscale app, no VPN and no open router ports. |
 | **Private by design** | No accounts, no telemetry. The server only talks to your own devices and the pages you send it. |
 
 ![Your library in any browser](screenshots/web-photos.jpg)
@@ -56,13 +58,16 @@ without it they stay in `/config`. Settings → Storage on the web page shows wh
 
 ## Connect the app
 
-1. Open `http://YOUR-SERVER-IP:8686` in a browser and create your account.
+1. Open `http://YOUR-SERVER-IP:8686` in a browser and create your account. The last setup step offers to move your
+   browser to HTTPS and then require HTTPS.
 2. In Stash Vault: **Settings → Link a Stash Server**, enter the same address, and sign in. The app switches to HTTPS
    on the same port and pins the server's certificate.
 3. Save your **recovery key** somewhere safe. It's the only way to open your backups on a new device.
 
-To reach the server away from home, use a private network such as Tailscale or WireGuard rather than opening a port
-on your router.
+To reach the server away from home, turn on **Settings → Server Settings → Tailscale** in the app and sign in with
+your Tailscale account (the server needs to be on the same tailnet, for example with Unraid's Tailscale plugin). The
+app switches between your home address and Tailscale by itself. Any other private network, such as WireGuard, works
+too. Don't open a port on your router for it.
 
 **Sharing with people outside your home needs no setup.** When you make a share link for "Anyone with the Link", the
 server opens its *share door*: a separate little web server that only answers links made for anyone (nothing else on
