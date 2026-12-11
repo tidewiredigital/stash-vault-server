@@ -21,7 +21,7 @@ Stash Vault works on its own. The server is optional, and gives your library a h
 | **End-to-end encrypted backups** | Your iPhone encrypts everything before it leaves the phone: photos, videos, Secure Notes and saved passwords. The server only stores encrypted files and never has the key. |
 | **Free up space** | Keep older items only on the server. They stream back to the app when you open them. |
 | **Web dashboard** | Browse, search and organize your library from any computer: albums, people, tags, favorites, split view. Encrypted iPhone backups open right in the browser with your recovery key. |
-| **Send to Server** | Send a page from the app; the server lists the photos and videos it found and saves the ones you pick. New items are encrypted automatically. |
+| **Send to Server** | Send a page from the app; the server lists the images it found and saves the ones you pick. New items are encrypted automatically. |
 | **Library folder** | Your photos and videos live on a storage drive (by default a share on the array), not the cache drive. See where they are and move them back and forth any time in Settings → Storage. |
 | **Video conversion** | Intel Quick Sync (or CPU) converts videos so everything plays on iPhone. |
 | **Private share links** | Share photos and videos with a link, with an optional password. Links for anyone open from anywhere with no setup and end within 15 minutes to a day; links for your home network can last up to a month. The app encrypts them before upload and the key stays in the link, so this server can't see them. |

@@ -3,6 +3,13 @@
 All notable changes to Stash Vault Server. Each version has a Docker image tag
 (`ghcr.io/tidewiredigital/stash-vault-server:X.Y.Z`).
 
+## 2.18.1 (2026-12-11)
+
+### Changed
+- Send to Server saves images only. A page's videos and video streams are no longer listed or downloaded, and a file
+  is checked by its contents, so a video presented as an image is turned away too. The server no longer uses sign-in
+  details passed along with a page. This matches the Stash Vault app, which only ever asks the server for images.
+
 ## 2.18.0 (2026-12-11)
 
 ### New

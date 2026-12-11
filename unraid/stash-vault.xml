@@ -9,7 +9,7 @@
   <Privileged>false</Privileged>
   <Support>https://apps.tidewiredigital.com/stash-vault/support/</Support>
   <Project>https://github.com/tidewiredigital/stash-vault-server</Project>
-  <Overview>The free home server for the Stash Vault iPhone and iPad app. End-to-end encrypted backups and offloading of photos, videos, Secure Notes and saved passwords (the server only stores ciphertext), private share links that anyone can open with no setup, live sync between your iPhone and iPad, a web dashboard to browse and organize your library from any computer, Send to Server for saving the photos and videos you pick from a page, and video conversion with Intel Quick Sync. No accounts, no telemetry: it only talks to your own devices.</Overview>
+  <Overview>The free home server for the Stash Vault iPhone and iPad app. End-to-end encrypted backups and offloading of photos, videos, Secure Notes and saved passwords (the server only stores ciphertext), private share links that anyone can open with no setup, live sync between your iPhone and iPad, a web dashboard to browse and organize your library from any computer, Send to Server for saving the images you pick from a page, and video conversion with Intel Quick Sync. No accounts, no telemetry: it only talks to your own devices.</Overview>
   <Category>MediaApp:Photos Backup:</Category>
   <WebUI>http://[IP]:[PORT:8686]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/tidewiredigital/stash-vault-server/main/unraid/stash-vault.xml</TemplateURL>

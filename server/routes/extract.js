@@ -14,7 +14,7 @@ extractRouter.get('/capabilities', (req, res) => {
   const main = req.vault === 'main';
   const indexers = main && features.indexers(req);
   const downloads = main && features.downloads(req);
-  res.json({ server: 'stash', version: VERSION, extract: true, extractPreview: true, storage: true, storageSwitch: true, shares: true, liveSync: true, indexers, downloads, ...(main && features.downloadsModule ? { downloadsModule: true } : {}) });
+  res.json({ server: 'stash', version: VERSION, extract: true, extractPreview: true, storage: true, storageSwitch: true, shares: true, liveSync: true, pageVideo: features.pageVideo, siteLogins: features.siteLogins, indexers, downloads, ...(main && features.downloadsModule ? { downloadsModule: true } : {}) });
 });
 
 const PRINTABLE = /^[\x20-\x7e]*$/;
@@ -28,8 +28,13 @@ async function readRequest(b) {
   const url = httpUrl(b.url);
   if (!url) throw bad('A web address (http or https) is required');
   if (!getSetting('extract.allowLocal')) await assertPublicUrl(url);
-  const grab = b.grab === undefined || b.grab === null ? 'all' : String(b.grab);
+  let grab = b.grab === undefined || b.grab === null ? 'all' : String(b.grab);
   if (!GRABS.has(grab)) throw bad('grab must be "all", "images", "videos" or "picked"');
+  // this server saves images from pages, never videos or streams (see features.js)
+  if (!features.pageVideo) {
+    if (grab === 'videos') throw bad('This server saves images from pages, not videos');
+    if (grab === 'all') grab = 'images';
+  }
   if (b.media !== undefined && !Array.isArray(b.media)) throw bad('media must be a list');
   if (Array.isArray(b.media) && b.media.length > 1000) throw bad('At most 1000 media links');
   const media = [];
@@ -39,9 +44,10 @@ async function readRequest(b) {
     const o = { url: u, kind: KINDS.has(m.kind) ? m.kind : kindFromUrl(u) || 'image' };
     const poster = httpUrl(m.poster);
     if (poster) o.poster = poster;
+    if (!features.pageVideo && o.kind !== 'image') continue;
     media.push(o);
   }
-  if (grab === 'picked' && !media.length) throw bad('Pick at least one item');
+  if (grab === 'picked' && !media.length) throw bad(features.pageVideo ? 'Pick at least one item' : 'Pick at least one image');
   if (b.cookies !== undefined && !Array.isArray(b.cookies)) throw bad('cookies must be a list');
   const cookies = [];
   for (const c of (b.cookies || []).slice(0, 300)) {
@@ -53,7 +59,7 @@ async function readRequest(b) {
   }
   // only the page's own site's cookies are kept at all
   const host = new URL(url).hostname.toLowerCase();
-  const own = cookies.filter((c) => { const d = c.domain.replace(/^\./, ''); return d && (host === d || host.endsWith(`.${d}`)); });
+  const own = !features.siteLogins ? [] : cookies.filter((c) => { const d = c.domain.replace(/^\./, ''); return d && (host === d || host.endsWith(`.${d}`)); });
   const userAgent = typeof b.userAgent === 'string' && PRINTABLE.test(b.userAgent) ? b.userAgent.slice(0, 512) : null;
   const title = typeof b.title === 'string' ? b.title.replace(/\s+/g, ' ').trim().slice(0, 200) : null;
   return { url, grab, media, cookies: own, userAgent, title };

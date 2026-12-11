@@ -23,6 +23,7 @@ import { startActivity } from './activity.js';
 import { keyLoaded } from './storage.js';
 import { randomId, rmrf, run, safeName, extOf, IMAGE_EXT, VIDEO_EXT } from './util.js';
 import { isMaster, pickVariant, downloadMediaPlaylist } from './hls.js';
+import { features } from './features.js';
 
 const MAX_RUNNING = 2;
 const PER_JOB = 4;
@@ -368,6 +369,7 @@ export function parsePage(html, pageUrl) {
 }
 
 export function mergeCandidates(lists, grab) {
+  if (!features.pageVideo) grab = 'images';   // images only on this server (see features.js)
   const seen = new Set(); const out = [];
   for (const list of lists) {
     for (const m of list) {
@@ -416,6 +418,9 @@ async function downloadOne(job, c, idx, ctx) {
   const ct = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   const len = Number(res.headers.get('content-length')) || 0;
   if (DASH_TYPES.test(ct)) { res.body?.cancel().catch(() => {}); throw new Skip("DASH streams aren't supported yet"); }
+  // a link that turns out to be a video or a stream is never saved here, whatever the page called it
+  const noVideo = () => { res.body?.cancel().catch(() => {}); return new Skip('This server saves images from pages, not videos'); };
+  if (!features.pageVideo && (/^video\//.test(ct) || HLS_TYPES.test(ct))) throw noVideo();
 
   let first = null;
   let hls = HLS_TYPES.test(ct);
@@ -432,6 +437,7 @@ async function downloadOne(job, c, idx, ctx) {
   const live = job.live;
   if (live && len && !HLS_TYPES.test(ct)) live.expected += len;
 
+  if (hls && !features.pageVideo) throw noVideo();
   if (hls) {
     const text = (await readBody(res, { signal, max: PLAYLIST_MAX, first })).toString('utf8');
     return { file: await downloadHls(job, text, finalUrl, path.join(dir, `${idx}`), ctx, maxBytes), kind: 'video', name: `${safeName(path.basename(new URL(c.url).pathname).replace(/\.m3u8$/i, ''), 80) || 'video'}.mp4` };
@@ -455,6 +461,14 @@ async function downloadOne(job, c, idx, ctx) {
     const ft = await fileTypeFromFile(file).catch(() => null);
     if (!ft || !/^(image|video)\//.test(ft.mime)) throw new Error('not a photo or video');
     kind = ft.mime.startsWith('image/') ? 'image' : 'video';
+  }
+  if (!features.pageVideo) {
+    // judged by the bytes themselves, not by what the site called them (a video served as image/jpeg stays out)
+    const real = kind === 'image' ? await fileTypeFromFile(file).catch(() => null) : null;
+    if (kind !== 'image' || !real || !real.mime.startsWith('image/')) {
+      await fs.promises.unlink(file).catch(() => {});
+      throw new Skip('This server saves images from pages, not videos');
+    }
   }
   return { file, kind, name };
 }
