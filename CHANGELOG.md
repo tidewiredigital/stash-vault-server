@@ -3,6 +3,14 @@
 All notable changes to Stash Vault Server. Each version has a Docker image tag
 (`ghcr.io/tidewiredigital/stash-vault-server:X.Y.Z`).
 
+## 2.18.0 (2026-12-11)
+
+### New
+- Saved passwords from the iOS app's built-in browser are backed up to your server and move between your devices with
+  Live Sync. They're sealed on the phone with your end-to-end backup key, so the server stores them but can't read them.
+  If two devices change them at the same time, the second one brings in the first one's changes before sending its own,
+  so no edit is lost.
+
 ## 2.17.1 (2026-12-06)
 
 ### New

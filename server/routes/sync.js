@@ -4,6 +4,7 @@
 //  POST /api/sync/apply { items }   → make server metadata match the phone (favorite, caption, trash, albums, performers, tags)
 //  POST /api/sync/remove { ids }    → items deleted for good on the phone
 //  /api/sync/notes…                 → Secure Notes, end-to-end encrypted (2.17.0): see below
+//  /api/sync/passwords…             → saved browser passwords, end-to-end encrypted (2.18.0): see below
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
@@ -78,8 +79,12 @@ syncRouter.put('/key', ah(async (req, res) => {
   if (cur && cur.keyId !== keyId && db.prepare('SELECT COUNT(*) c FROM media WHERE vault = ? AND encrypted = 2').get(req.vault).c > 0) {
     if (!req.body.replace || !(await checkPassword(req, String(req.body.password || '')))) throw bad('This server already has backups made with a different key');
   }
-  // notes sealed with the old key could never be opened again
-  if (cur && cur.keyId !== keyId) await fs.promises.rm(notesDir(req.vault), { recursive: true, force: true }).catch(() => {});
+  // notes and passwords sealed with the old key could never be opened again
+  if (cur && cur.keyId !== keyId) {
+    await fs.promises.rm(notesDir(req.vault), { recursive: true, force: true }).catch(() => {});
+    await fs.promises.rm(passwordsFile(req.vault), { force: true }).catch(() => {});
+    setSetting(`e2e.passwordsAt.${req.vault}`, null);
+  }
   setSetting(`e2e.key.${req.vault}`, { wrapped, keyId, at: now() });
   res.json({ ok: true });
 }));
@@ -327,4 +332,49 @@ syncRouter.post('/notes/prune', ah(async (req, res) => {
     if (NOTE_FILE.test(n) && !want.has(n)) { await fs.promises.unlink(path.join(dir, n)).catch(() => {}); removed++; }
   }
   res.json({ removed });
+}));
+
+// ---------- saved passwords (2.18.0) ----------
+// The app's password manager (it only works inside the app's own browser) keeps every login in one index, sealed
+// with the backup key on the phone: the server stores the bytes and can't read them. Each device merges the others'
+// copy into its own before sending, and a send names the version it started from: if another device sent its copy
+// in between, it's turned down (409) so the device brings that one in first and no edit is lost.
+//  GET  /api/sync/passwords              → { at: version | null, size }
+//  GET  /api/sync/passwords/index        → the sealed index
+//  PUT  /api/sync/passwords/index?base=N → replace it, when N is still the current version → { at }
+function passwordsFile(vault) {
+  if (!/^[a-z0-9_-]{1,40}$/i.test(String(vault))) throw bad('Bad vault');
+  return path.join(MEDIA_DIR, 'passwords', `${vault}.enc`);
+}
+const pwLocks = new Map();
+function withPwLock(vault, fn) {
+  const prev = pwLocks.get(vault) || Promise.resolve();
+  const run = prev.catch(() => {}).then(fn);
+  pwLocks.set(vault, run.finally(() => { if (pwLocks.get(vault) === run) pwLocks.delete(vault); }).catch(() => {}));
+  return run;
+}
+syncRouter.get('/passwords', ah(async (req, res) => {
+  let size = 0;
+  try { size = (await fs.promises.stat(passwordsFile(req.vault))).size; } catch { /* none yet */ }
+  res.json({ at: size ? (getSetting(`e2e.passwordsAt.${req.vault}`) || null) : null, size });
+}));
+syncRouter.get('/passwords/index', ah(async (req, res) => {
+  const f = passwordsFile(req.vault);
+  if (!fs.existsSync(f)) return res.status(404).json({ error: 'No passwords backed up yet' });
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(f);
+}));
+syncRouter.put('/passwords/index', ah(async (req, res) => {
+  needKey(req);
+  const base = Number(req.query.base || 0);
+  await withPwLock(req.vault, async () => {
+    const f = passwordsFile(req.vault);
+    const cur = fs.existsSync(f) ? Number(getSetting(`e2e.passwordsAt.${req.vault}`) || 0) : 0;
+    if (cur && base !== cur) { req.resume(); res.status(409).json({ error: 'Another device changed the passwords first', at: cur }); return; }
+    await storeSealed(req, f, 64 * 1024 ** 2);
+    const at = Math.max(now(), cur + 1);
+    setSetting(`e2e.passwordsAt.${req.vault}`, at);
+    emit(req.vault, 'passwords');
+    res.json({ at });
+  });
 }));
