@@ -67,6 +67,9 @@ securityRouter.post('/settings', (req, res) => {
   if (req.vault !== 'main') throw new HttpError(404, 'Not found');
   if (typeof req.body?.requireHttps === 'boolean') {
     if (req.body.requireHttps && !req.socket.encrypted) throw new HttpError(400, 'Connect over HTTPS before requiring it');
+    // turning it on signs out every other session: one made over plain HTTP may have been seen on the network
+    // (the app signs in again by itself, over HTTPS)
+    if (req.body.requireHttps && !getSetting('security.requireHttps') && req.session?.id) db.prepare('DELETE FROM sessions WHERE id != ?').run(req.session.id);
     setSetting('security.requireHttps', req.body.requireHttps);
   }
   if (typeof req.body?.stripGps === 'boolean') setSetting('library.stripGps', req.body.stripGps);

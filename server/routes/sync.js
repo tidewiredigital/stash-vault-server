@@ -44,18 +44,23 @@ const readMeta = (req) => {
 // a file from the app: up to 100 GB, and never into the last 2 GB of free space (a never-ending upload used to fill the disk)
 const MAX_UPLOAD = 100 * 1024 ** 3;
 const KEEP_FREE = 2 * 1024 ** 3;
-const saveBody = async (req, file) => {
-  let room = MAX_UPLOAD;
+const saveBody = async (req, file, max = MAX_UPLOAD) => {
+  let room = Math.min(max, MAX_UPLOAD);
   try { const st = await fs.promises.statfs(path.dirname(file)); room = Math.min(room, st.bavail * st.bsize - KEEP_FREE); } catch { /* unknown */ }
   const declared = Number(req.headers['content-length']);
-  if (room <= 0 || declared > room) { req.resume(); throw bad('Your server doesn\'t have enough free space for this file'); }
+  const tooBig = () => bad(room < max ? 'Your server doesn\'t have enough free space for this file' : 'Too big');
+  if (room <= 0 || declared > room) { req.resume(); throw tooBig(); }
   await new Promise((resolve, reject) => {
     const out = fs.createWriteStream(file);
     let n = 0;
     req.on('data', (d) => {
       n += d.length;
-      if (n > room) { req.unpipe(out); out.destroy(); req.destroy(); reject(bad('Your server doesn\'t have enough free space for this file')); }
+      // stopped as soon as it's over the limit, not after the whole body is on disk
+      if (n > room) { req.unpipe(out); out.destroy(); req.destroy(); reject(tooBig()); }
     });
+    // a client that disconnects halfway: the upload ends here (it used to wait forever, holding anything it held)
+    req.on('aborted', () => { out.destroy(); reject(bad('The upload was interrupted')); });
+    req.on('close', () => { if (!req.complete) { out.destroy(); reject(bad('The upload was interrupted')); } });
     req.pipe(out); out.on('finish', resolve); out.on('error', reject); req.on('error', reject);
   });
 };
@@ -76,7 +81,11 @@ syncRouter.put('/key', ah(async (req, res) => {
   const { wrapped, keyId } = req.body || {};
   if (!/^[A-Za-z0-9+/=]{40,200}$/.test(String(wrapped || '')) || !/^[a-f0-9]{16}$/.test(String(keyId || ''))) throw bad('Bad key');
   const cur = getSetting(`e2e.key.${req.vault}`);
-  if (cur && cur.keyId !== keyId && db.prepare('SELECT COUNT(*) c FROM media WHERE vault = ? AND encrypted = 2').get(req.vault).c > 0) {
+  // replacing the key makes everything sealed with the old one unreadable (and the notes and passwords are deleted
+  // below): only with the server password, whenever there's anything to lose
+  const sealedMedia = cur && db.prepare('SELECT COUNT(*) c FROM media WHERE vault = ? AND encrypted = 2').get(req.vault).c > 0;
+  const sealedOther = cur && (fs.existsSync(passwordsFile(req.vault)) || fs.existsSync(path.join(notesDir(req.vault), 'index.enc')));
+  if (cur && cur.keyId !== keyId && (sealedMedia || sealedOther)) {
     if (!req.body.replace || !(await checkPassword(req, String(req.body.password || '')))) throw bad('This server already has backups made with a different key');
   }
   // notes and passwords sealed with the old key could never be opened again
@@ -89,11 +98,12 @@ syncRouter.put('/key', ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-async function receiveSealed(req) {
+async function receiveSealed(req, max = MAX_UPLOAD) {
   const dir = path.join(DIRS.uploads, `app-${randomId(8)}`);
   await fs.promises.mkdir(dir, { recursive: true });
   const file = path.join(dir, 'blob.enc');
-  await saveBody(req, file);
+  // an upload that fails halfway (too big, interrupted) leaves nothing behind
+  try { await saveBody(req, file, max); } catch (e) { await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {}); throw e; }
   if (!(await isSealed(file))) { await fs.promises.rm(dir, { recursive: true, force: true }); throw bad('Not an encrypted Stash file'); }
   return { dir, file };
 }
@@ -284,7 +294,7 @@ const needKey = (req) => { if (!getSetting(`e2e.key.${req.vault}`)) throw bad('T
 async function storeSealed(req, dest, max) {
   const declared = Number(req.headers['content-length']);
   if (declared > max) { req.resume(); throw bad('Too big'); }
-  const { dir, file } = await receiveSealed(req);
+  const { dir, file } = await receiveSealed(req, max);
   try {
     if ((await fs.promises.stat(file)).size > max) throw bad('Too big');
     await fs.promises.mkdir(path.dirname(dest), { recursive: true });
@@ -368,6 +378,7 @@ syncRouter.put('/passwords/index', ah(async (req, res) => {
   needKey(req);
   const base = Number(req.query.base || 0);
   await withPwLock(req.vault, async () => {
+    if (req.destroyed) return;   // the device gave up while waiting its turn
     const f = passwordsFile(req.vault);
     const cur = fs.existsSync(f) ? Number(getSetting(`e2e.passwordsAt.${req.vault}`) || 0) : 0;
     if (cur && base !== cur) { req.resume(); res.status(409).json({ error: 'Another device changed the passwords first', at: cur }); return; }

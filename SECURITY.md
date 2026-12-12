@@ -125,7 +125,7 @@ with the main vault's key, so they are only usable while the main vault is open.
 
 **Sign-in.** One account with a password and a 4- or 6-digit passcode, stored as scrypt hashes. Sessions are random
 tokens in an HTTP-only cookie (stored hashed). Signed-in sessions lock after a period of inactivity and need the
-passcode again.
+passcode again. Changing the password, or turning on Require HTTPS, signs out every other session.
 
 **Attempt limits.** Wrong passwords: from one address, after 5 the address is blocked for 30 seconds, doubling up to
 15 minutes; across all addresses, after 20 wrong passwords in 15 minutes every attempt is slowed and wrong ones are

@@ -3,6 +3,17 @@
 All notable changes to Stash Vault Server. Each version has a Docker image tag
 (`ghcr.io/tidewiredigital/stash-vault-server:X.Y.Z`).
 
+## 2.18.2 (2026-12-12)
+
+### Security
+- Turning on Require HTTPS signs out every other session, since one made over plain HTTP may have been seen on the
+  network. The app signs in again by itself over HTTPS.
+- Replacing the end-to-end backup key needs the server password whenever saved notes or passwords would be lost, not
+  only when there are backed-up files.
+- A backup upload is stopped as soon as it goes over its size limit, instead of after it's on disk. An upload that is
+  interrupted or refused leaves nothing behind, and a device that disconnects halfway no longer holds up the next one.
+- An unexpected icon name in the web app's settings falls back to the default icon.
+
 ## 2.18.1 (2026-12-11)
 
 ### Changed

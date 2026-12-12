@@ -38,7 +38,7 @@ export async function iconPng(size, override) {
   if (key === 'custom' && fs.existsSync(custom)) {
     return sharp(custom).resize(size, size, { fit: 'cover' }).png().toBuffer();
   }
-  const preset = ICONS[key] || ICONS.flower;
+  const preset = (typeof key === 'string' && Object.hasOwn(ICONS, key) ? ICONS[key] : null) || ICONS.flower;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">${preset.svg()}</svg>`;
   return sharp(Buffer.from(svg)).resize(size, size).png().toBuffer();
 }
